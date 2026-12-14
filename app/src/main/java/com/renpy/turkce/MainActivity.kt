@@ -1,7 +1,8 @@
 
-package com.example.renpyturkce
+package com.renpy.turkce
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -26,6 +27,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContent {
             RenPyApp()
         }
@@ -67,22 +69,27 @@ fun RenPyApp() {
     ) { uri ->
 
         if (uri != null) {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
 
-            selectedFolder = DocumentFile.fromTreeUri(context, uri)
+                selectedFolder = DocumentFile.fromTreeUri(context, uri)
 
-            files = selectedFolder?.listFiles()
-                ?.filter {
-                    it.isFile &&
-                    it.name?.endsWith(".rpy", ignoreCase = true) == true
-                } ?: emptyList()
+                files = selectedFolder?.listFiles()
+                    ?.filter {
+                        it.isFile &&
+                        it.name?.endsWith(".rpy", ignoreCase = true) == true
+                    } ?: emptyList()
 
-            status = "Tapılan .rpy faylları: ${files.size}"
-            fileContent = ""
-            selectedFile = null
+                status = "Tapılan .rpy faylları: ${files.size}"
+                fileContent = ""
+                selectedFile = null
+
+            } catch (e: Exception) {
+                status = "Qovluq seçilərkən xəta: ${e.message}"
+            }
         }
     }
 
@@ -102,7 +109,7 @@ fun RenPyApp() {
         ) {
 
             Text(
-                "RenPy Türkçe Pro",
+                text = "RenPy Türkçe Pro",
                 fontSize = 25.sp,
                 color = Color.White
             )
@@ -110,7 +117,9 @@ fun RenPyApp() {
             Spacer(Modifier.height(16.dp))
 
             Button(
-                onClick = { folderPicker.launch(null) },
+                onClick = {
+                    folderPicker.launch(null)
+                },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("OYUN QOVLUĞUNU SEÇ")
@@ -119,14 +128,14 @@ fun RenPyApp() {
             Spacer(Modifier.height(12.dp))
 
             Text(
-                status,
+                text = status,
                 color = Color(0xFF80CBC4)
             )
 
             Spacer(Modifier.height(12.dp))
 
             Text(
-                "OYUN FAYLLARI",
+                text = "OYUN FAYLLARI",
                 color = Color.White
             )
 
@@ -165,7 +174,9 @@ fun RenPyApp() {
                                     } catch (e: Exception) {
                                         fileContent =
                                             "Xəta: ${e.message}"
-                                        status = "Fayl oxunarkən xəta baş verdi."
+
+                                        status =
+                                            "Fayl oxunarkən xəta baş verdi."
                                     }
 
                                     loading = false
@@ -177,7 +188,7 @@ fun RenPyApp() {
                     ) {
 
                         Text(
-                            file.name ?: "Naməlum fayl",
+                            text = file.name ?: "Naməlum fayl",
                             color = Color.White,
                             modifier = Modifier.padding(15.dp)
                         )
@@ -191,13 +202,13 @@ fun RenPyApp() {
 
             selectedFile?.let {
                 Text(
-                    "Seçilmiş fayl: $it",
+                    text = "Seçilmiş fayl: $it",
                     color = Color(0xFF80CBC4)
                 )
             }
 
             Text(
-                "FAYL MƏZMUNU",
+                text = "FAYL MƏZMUNU",
                 color = Color.White,
                 fontSize = 16.sp
             )
