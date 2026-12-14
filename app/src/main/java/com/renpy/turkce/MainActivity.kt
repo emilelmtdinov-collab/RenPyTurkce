@@ -1,8 +1,8 @@
-
 package com.renpy.turkce
 
 import android.os.Bundle
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,7 +27,6 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         setContent {
             RenPyApp()
         }
@@ -40,10 +39,6 @@ fun RenPyApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedFolder by remember {
-        mutableStateOf<DocumentFile?>(null)
-    }
-
     var files by remember {
         mutableStateOf<List<DocumentFile>>(emptyList())
     }
@@ -52,18 +47,23 @@ fun RenPyApp() {
         mutableStateOf<String?>(null)
     }
 
+    var selectedExternalFile by remember {
+        mutableStateOf<String?>(null)
+    }
+
     var fileContent by remember {
         mutableStateOf("")
     }
 
     var status by remember {
-        mutableStateOf("Oyun qovluğu seçilməyib")
+        mutableStateOf("Oyun seçilməyib")
     }
 
     var loading by remember {
         mutableStateOf(false)
     }
 
+    // Oyun qovluğu seçimi
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -75,20 +75,56 @@ fun RenPyApp() {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
 
-                selectedFolder = DocumentFile.fromTreeUri(context, uri)
+                val folder = DocumentFile.fromTreeUri(context, uri)
 
-                files = selectedFolder?.listFiles()
+                files = folder?.listFiles()
                     ?.filter {
                         it.isFile &&
-                        it.name?.endsWith(".rpy", ignoreCase = true) == true
+                        it.name?.endsWith(".rpy", true) == true
                     } ?: emptyList()
 
-                status = "Tapılan .rpy faylları: ${files.size}"
-                fileContent = ""
                 selectedFile = null
+                selectedExternalFile = null
+                fileContent = ""
+
+                status = "Tapılan .rpy faylları: ${files.size}"
 
             } catch (e: Exception) {
-                status = "Qovluq seçilərkən xəta: ${e.message}"
+                status = "Xəta: ${e.message}"
+            }
+        }
+    }
+
+    // ZIP və APK faylı seçimi
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+
+                val document = DocumentFile.fromSingleUri(context, uri)
+                val name = document?.name ?: "Naməlum fayl"
+
+                if (
+                    name.endsWith(".zip", true) ||
+                    name.endsWith(".apk", true)
+                ) {
+                    selectedExternalFile = name
+                    selectedFile = null
+                    fileContent = ""
+
+                    status = "Fayl seçildi: $name"
+                } else {
+                    status = "Yalnız ZIP və APK faylları seç."
+                }
+
+            } catch (e: Exception) {
+                status = "Fayl seçilmədi: ${e.message}"
             }
         }
     }
@@ -125,12 +161,41 @@ fun RenPyApp() {
                 Text("OYUN QOVLUĞUNU SEÇ")
             }
 
+            Spacer(Modifier.height(8.dp))
+
+            Button(
+                onClick = {
+                    filePicker.launch(arrayOf("*/*"))
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("ZIP FAYLI SEÇ")
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Button(
+                onClick = {
+                    filePicker.launch(arrayOf("*/*"))
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("APK FAYLI SEÇ")
+            }
+
             Spacer(Modifier.height(12.dp))
 
             Text(
                 text = status,
                 color = Color(0xFF80CBC4)
             )
+
+            selectedExternalFile?.let {
+                Text(
+                    text = "Seçilmiş oyun: $it",
+                    color = Color.White
+                )
+            }
 
             Spacer(Modifier.height(12.dp))
 
@@ -172,11 +237,8 @@ fun RenPyApp() {
                                         status = "Fayl uğurla oxundu."
 
                                     } catch (e: Exception) {
-                                        fileContent =
-                                            "Xəta: ${e.message}"
-
-                                        status =
-                                            "Fayl oxunarkən xəta baş verdi."
+                                        fileContent = "Xəta: ${e.message}"
+                                        status = "Fayl oxunarkən xəta."
                                     }
 
                                     loading = false
@@ -229,10 +291,15 @@ fun RenPyApp() {
 
             Button(
                 onClick = {
-                    status = if (selectedFile != null) {
-                        "Fayl oxunub. Növbəti mərhələyə hazırdır."
-                    } else {
-                        "Əvvəlcə fayl seç."
+                    status = when {
+                        selectedFile != null ->
+                            "RPY faylı oxunub."
+
+                        selectedExternalFile != null ->
+                            "Fayl seçilib. Arxivdən mətn çıxarma mərhələsi lazımdır."
+
+                        else ->
+                            "Əvvəlcə oyun seç."
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
