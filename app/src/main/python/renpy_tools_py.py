@@ -1,33 +1,29 @@
 
 import os
+import inspect
 import traceback
-from pathlib import Path
+import rpycdec
 
 def decompile_folder(input_folder, output_folder):
     os.makedirs(output_folder, exist_ok=True)
 
-    found = 0
-    converted = 0
-    errors = []
+    info = []
 
-    try:
-        import rpycdec
-    except Exception:
-        return "RPYCDEC IMPORT XƏTASI:\n" + traceback.format_exc()
+    for name in ("decompile", "decompile_file"):
+        func = getattr(rpycdec, name, None)
 
-    for root, dirs, files in os.walk(input_folder):
-        for filename in files:
-            if filename.lower().endswith((".rpyc", ".rpymc")):
-                found += 1
-                errors.append(
-                    "Tapıldı: " + str(Path(root) / filename)
-                )
+        if func is None:
+            info.append(name + ": tapılmadı")
+            continue
 
-    return (
-        "RPYCDEC versiyası: "
-        + str(getattr(rpycdec, "__version__", "naməlum"))
-        + "\nTapılan fayl: " + str(found)
-        + "\nMövcud modul funksiyaları: "
-        + str([x for x in dir(rpycdec) if not x.startswith("_")])
-        + "\nÇevirmə hələ başladılmayıb."
-    )
+        try:
+            info.append(
+                name + " imzası: " + str(inspect.signature(func))
+            )
+        except Exception as e:
+            info.append(name + " imzası oxunmadı: " + str(e))
+
+    info.append("Giriş qovluğu: " + input_folder)
+    info.append("Çıxış qovluğu: " + output_folder)
+
+    return "\n".join(info)
