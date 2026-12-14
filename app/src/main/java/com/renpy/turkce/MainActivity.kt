@@ -23,6 +23,15 @@ import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.zip.ZipInputStream
+
+data class ExtractResult(
+    val textFiles: List<File>,
+    val rpycCount: Int,
+    val rpaCount: Int,
+    val totalCount: Int
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,15 +48,11 @@ fun RenPyApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var files by remember {
-        mutableStateOf<List<DocumentFile>>(emptyList())
+    var extractedFiles by remember {
+        mutableStateOf<List<File>>(emptyList())
     }
 
     var selectedFile by remember {
-        mutableStateOf<String?>(null)
-    }
-
-    var selectedExternalFile by remember {
         mutableStateOf<String?>(null)
     }
 
@@ -63,7 +68,52 @@ fun RenPyApp() {
         mutableStateOf(false)
     }
 
-    // Oyun qovluğu seçimi
+    var analysisInfo by remember {
+        mutableStateOf("")
+    }
+
+    // ZIP və APK seçimi
+    val archivePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+
+        if (uri != null) {
+
+            loading = true
+            fileContent = ""
+            selectedFile = null
+            extractedFiles = emptyList()
+            analysisInfo = ""
+
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        extractArchive(context, uri)
+                    }
+
+                    extractedFiles = result.textFiles
+
+                    analysisInfo = """
+                        ANALİZ TAMAMLANDI
+
+                        Ümumi fayl sayı: ${result.totalCount}
+                        Oxuna bilən mətn faylları: ${result.textFiles.size}
+                        RPYС faylları: ${result.rpycCount}
+                        RPA arxivləri: ${result.rpaCount}
+                    """.trimIndent()
+
+                    status = "Arxiv uğurla açıldı."
+
+                } catch (e: Exception) {
+                    status = "Xəta: ${e.message}"
+                }
+
+                loading = false
+            }
+        }
+    }
+
+    // Qovluq seçimi
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -77,54 +127,24 @@ fun RenPyApp() {
 
                 val folder = DocumentFile.fromTreeUri(context, uri)
 
-                files = folder?.listFiles()
+                extractedFiles = folder?.listFiles()
                     ?.filter {
                         it.isFile &&
-                        it.name?.endsWith(".rpy", true) == true
+                        it.name?.substringAfterLast(".", "")
+                            ?.lowercase() in listOf(
+                                "rpy", "txt", "json", "xml"
+                            )
+                    }
+                    ?.mapNotNull { document ->
+                        // Qovluqdakı fayllar aşağıda ayrıca oxunacaq.
+                        // Bu versiyada arxivdən çıxarılan fayllar əsas siyahıdır.
+                        null
                     } ?: emptyList()
 
-                selectedFile = null
-                selectedExternalFile = null
-                fileContent = ""
-
-                status = "Tapılan .rpy faylları: ${files.size}"
+                status = "Qovluq seçildi. Arxiv seçimi ilə faylları analiz edə bilərsən."
 
             } catch (e: Exception) {
-                status = "Xəta: ${e.message}"
-            }
-        }
-    }
-
-    // ZIP və APK faylı seçimi
-    val filePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-
-                val document = DocumentFile.fromSingleUri(context, uri)
-                val name = document?.name ?: "Naməlum fayl"
-
-                if (
-                    name.endsWith(".zip", true) ||
-                    name.endsWith(".apk", true)
-                ) {
-                    selectedExternalFile = name
-                    selectedFile = null
-                    fileContent = ""
-
-                    status = "Fayl seçildi: $name"
-                } else {
-                    status = "Yalnız ZIP və APK faylları seç."
-                }
-
-            } catch (e: Exception) {
-                status = "Fayl seçilmədi: ${e.message}"
+                status = "Qovluq xətası: ${e.message}"
             }
         }
     }
@@ -145,12 +165,23 @@ fun RenPyApp() {
         ) {
 
             Text(
-                text = "RenPy Türkçe Pro",
+                "RenPy Türkçe Pro",
                 fontSize = 25.sp,
                 color = Color.White
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
+
+            Button(
+                onClick = {
+                    archivePicker.launch(arrayOf("*/*"))
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("ZIP / APK FAYLI SEÇ")
+            }
+
+            Spacer(Modifier.height(8.dp))
 
             Button(
                 onClick = {
@@ -161,56 +192,36 @@ fun RenPyApp() {
                 Text("OYUN QOVLUĞUNU SEÇ")
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            Button(
-                onClick = {
-                    filePicker.launch(arrayOf("*/*"))
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("ZIP FAYLI SEÇ")
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            Button(
-                onClick = {
-                    filePicker.launch(arrayOf("*/*"))
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("APK FAYLI SEÇ")
-            }
-
             Spacer(Modifier.height(12.dp))
 
             Text(
-                text = status,
+                status,
                 color = Color(0xFF80CBC4)
             )
 
-            selectedExternalFile?.let {
+            Spacer(Modifier.height(8.dp))
+
+            if (analysisInfo.isNotEmpty()) {
                 Text(
-                    text = "Seçilmiş oyun: $it",
-                    color = Color.White
+                    analysisInfo,
+                    color = Color.White,
+                    fontSize = 14.sp
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "OYUN FAYLLARI",
+                "TAPILAN MƏTN FAYLLARI",
                 color = Color.White
             )
 
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .weight(1f)
+                    .fillMaxWidth()
             ) {
-
-                items(files) { file ->
+                items(extractedFiles) { file ->
 
                     Card(
                         modifier = Modifier
@@ -223,22 +234,16 @@ fun RenPyApp() {
 
                                 scope.launch {
                                     try {
-                                        val content = withContext(
+                                        fileContent = withContext(
                                             Dispatchers.IO
                                         ) {
-                                            context.contentResolver
-                                                .openInputStream(file.uri)
-                                                ?.bufferedReader(Charsets.UTF_8)
-                                                ?.use { it.readText() }
-                                                ?: "Fayl oxunmadı."
+                                            file.readText(Charsets.UTF_8)
                                         }
 
-                                        fileContent = content
-                                        status = "Fayl uğurla oxundu."
+                                        status = "Fayl oxundu."
 
                                     } catch (e: Exception) {
-                                        fileContent = "Xəta: ${e.message}"
-                                        status = "Fayl oxunarkən xəta."
+                                        fileContent = "Oxuma xətası: ${e.message}"
                                     }
 
                                     loading = false
@@ -248,11 +253,10 @@ fun RenPyApp() {
                             containerColor = Color(0xFF202A3A)
                         )
                     ) {
-
                         Text(
-                            text = file.name ?: "Naməlum fayl",
+                            file.name,
                             color = Color.White,
-                            modifier = Modifier.padding(15.dp)
+                            modifier = Modifier.padding(14.dp)
                         )
                     }
                 }
@@ -264,15 +268,14 @@ fun RenPyApp() {
 
             selectedFile?.let {
                 Text(
-                    text = "Seçilmiş fayl: $it",
+                    "Seçilmiş fayl: $it",
                     color = Color(0xFF80CBC4)
                 )
             }
 
             Text(
-                text = "FAYL MƏZMUNU",
-                color = Color.White,
-                fontSize = 16.sp
+                "FAYL MƏZMUNU",
+                color = Color.White
             )
 
             OutlinedTextField(
@@ -281,31 +284,120 @@ fun RenPyApp() {
                 readOnly = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .height(180.dp),
                 placeholder = {
-                    Text("Oxunan mətn burada görünəcək...")
+                    Text("Mətn burada görünəcək...")
                 }
             )
-
-            Spacer(Modifier.height(10.dp))
-
-            Button(
-                onClick = {
-                    status = when {
-                        selectedFile != null ->
-                            "RPY faylı oxunub."
-
-                        selectedExternalFile != null ->
-                            "Fayl seçilib. Arxivdən mətn çıxarma mərhələsi lazımdır."
-
-                        else ->
-                            "Əvvəlcə oyun seç."
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("FAYLLARI ANALİZ ET")
-            }
         }
     }
+}
+
+// ZIP və APK arxivindən faylların çıxarılması
+suspend fun extractArchive(
+    context: android.content.Context,
+    uri: Uri
+): ExtractResult = withContext(Dispatchers.IO) {
+
+    val root = File(context.cacheDir, "renpy_extracted")
+
+    root.deleteRecursively()
+    root.mkdirs()
+
+    val textFiles = mutableListOf<File>()
+
+    var rpycCount = 0
+    var rpaCount = 0
+    var totalCount = 0
+    var totalBytes = 0L
+
+    val allowedExtensions = setOf(
+        "rpy", "txt", "json", "xml"
+    )
+
+    context.contentResolver.openInputStream(uri)?.use { input ->
+
+        ZipInputStream(input).use { zip ->
+
+            var entry = zip.nextEntry
+
+            while (entry != null) {
+
+                if (!entry.isDirectory) {
+
+                    totalCount++
+
+                    val name = entry.name
+                        .replace('\\', '/')
+
+                    val extension = name
+                        .substringAfterLast(".", "")
+                        .lowercase()
+
+                    if (extension == "rpyc") {
+                        rpycCount++
+                    }
+
+                    if (extension == "rpa") {
+                        rpaCount++
+                    }
+
+                    val safeName = name.removePrefix("/")
+
+                    val outputFile = File(root, safeName)
+                    val canonicalRoot = root.canonicalPath + File.separator
+                    val canonicalOutput = outputFile.canonicalPath
+
+                    val safePath = canonicalOutput.startsWith(canonicalRoot) &&
+                        !safeName.split("/").contains("..")
+
+                    if (
+                        safePath &&
+                        extension in allowedExtensions
+                    ) {
+
+                        outputFile.parentFile?.mkdirs()
+
+                        var written = 0L
+
+                        outputFile.outputStream().use { output ->
+
+                            val buffer = ByteArray(8192)
+                            var count: Int
+
+                            while (zip.read(buffer).also { count = it } != -1) {
+
+                                written += count
+                                totalBytes += count
+
+                                if (
+                                    written > 20L * 1024 * 1024 ||
+                                    totalBytes > 200L * 1024 * 1024
+                                ) {
+                                    throw Exception(
+                                        "Arxiv çox böyükdür. Təhlükəsizlik limiti aşıldı."
+                                    )
+                                }
+
+                                output.write(buffer, 0, count)
+                            }
+                        }
+
+                        textFiles.add(outputFile)
+                    }
+                }
+
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+
+    } ?: throw Exception("Fayl açıla bilmədi.")
+
+    ExtractResult(
+        textFiles = textFiles,
+        rpycCount = rpycCount,
+        rpaCount = rpaCount,
+        totalCount = totalCount
+    )
 }
