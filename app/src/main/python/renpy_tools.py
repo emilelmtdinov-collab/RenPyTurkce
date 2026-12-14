@@ -1,6 +1,6 @@
 
 import os
-from rpycdec import decompile
+from rpycdec import decompile_file
 
 
 def decompile_folder(input_dir, output_dir):
@@ -19,10 +19,8 @@ def decompile_folder(input_dir, output_dir):
             input_path = os.path.join(root, filename)
 
             relative = os.path.relpath(input_path, input_dir)
-            output_path = os.path.join(
-                output_dir,
-                relative[:-1]
-            )
+            output_name = relative[:-1]
+            output_path = os.path.join(output_dir, output_name)
 
             try:
                 os.makedirs(
@@ -30,14 +28,12 @@ def decompile_folder(input_dir, output_dir):
                     exist_ok=True
                 )
 
-                decompile(input_path, output_path)
+                decompile_file(input_path, output_path)
                 success += 1
 
             except Exception as error:
                 failed += 1
-                errors.append(
-                    filename + ": " + str(error)
-                )
+                errors.append(filename + ": " + str(error))
 
     return {
         "success": success,
