@@ -1,3 +1,4 @@
+
 pluginManagement {
     repositories {
         google()
@@ -17,4 +18,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "RenPyTurkce"
 
-include(":uygulama")
+include(":app")
