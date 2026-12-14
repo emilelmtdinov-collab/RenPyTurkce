@@ -28,8 +28,22 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Check Project Structure
+        run: |
+          echo "Current directory:"
+          pwd
+          echo "Project files:"
+          ls -la
+          echo "Gradle projects:"
+          gradle projects --stacktrace
+
+      - name: Check Android Tasks
+        run: |
+          gradle :uygulama:tasks --all --stacktrace
+
       - name: Build APK
-        run: gradle :uygulama:assembleDebug
+        run: |
+          gradle :uygulama:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
