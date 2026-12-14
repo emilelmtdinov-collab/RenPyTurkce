@@ -1,3 +1,4 @@
+
 name: Build RenPyTurkce APK
 
 on:
@@ -28,26 +29,15 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Check Project Structure
-        run: |
-          echo "Current directory:"
-          pwd
-          echo "Project files:"
-          ls -la
-          echo "Gradle projects:"
-          gradle projects --stacktrace
-
-      - name: Check Android Tasks
-        run: |
-          gradle :uygulama:tasks --all --stacktrace
+      - name: Check Gradle
+        run: gradle projects
 
       - name: Build APK
-        run: |
-          gradle :uygulama:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: RenPyTurkce-APK
-          path: uygulama/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
