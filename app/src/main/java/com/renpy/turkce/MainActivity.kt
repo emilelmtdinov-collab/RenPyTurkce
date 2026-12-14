@@ -20,6 +20,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.documentfile.provider.DocumentFile
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,6 +30,7 @@ import java.util.zip.ZipInputStream
 
 data class ExtractResult(
     val textFiles: List<File>,
+    val rpycFiles: List<File>,
     val rpycCount: Int,
     val rpaCount: Int,
     val totalCount: Int
@@ -36,6 +39,11 @@ data class ExtractResult(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (!Python.isStarted()) {
+            Python.start(AndroidPlatform(this))
+        }
+
         setContent {
             RenPyApp()
         }
@@ -44,11 +52,14 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun RenPyApp() {
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var extractedFiles by remember {
+        mutableStateOf<List<File>>(emptyList())
+    }
+
+    var rpycFiles by remember {
         mutableStateOf<List<File>>(emptyList())
     }
 
@@ -72,18 +83,21 @@ fun RenPyApp() {
         mutableStateOf("")
     }
 
-    // ZIP və APK seçimi
+    var decompileInfo by remember {
+        mutableStateOf("")
+    }
+
     val archivePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-
         if (uri != null) {
-
             loading = true
             fileContent = ""
             selectedFile = null
             extractedFiles = emptyList()
+            rpycFiles = emptyList()
             analysisInfo = ""
+            decompileInfo = ""
 
             scope.launch {
                 try {
@@ -92,32 +106,30 @@ fun RenPyApp() {
                     }
 
                     extractedFiles = result.textFiles
+                    rpycFiles = result.rpycFiles
 
                     analysisInfo = """
                         ANALİZ TAMAMLANDI
 
                         Ümumi fayl sayı: ${result.totalCount}
-                        Oxuna bilən mətn faylları: ${result.textFiles.size}
-                        RPYС faylları: ${result.rpycCount}
+                        Mətn faylları: ${result.textFiles.size}
+                        RPYC faylları: ${result.rpycCount}
                         RPA arxivləri: ${result.rpaCount}
                     """.trimIndent()
 
                     status = "Arxiv uğurla açıldı."
-
                 } catch (e: Exception) {
                     status = "Xəta: ${e.message}"
+                } finally {
+                    loading = false
                 }
-
-                loading = false
             }
         }
     }
 
-    // Qovluq seçimi
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-
         if (uri != null) {
             try {
                 context.contentResolver.takePersistableUriPermission(
@@ -125,26 +137,57 @@ fun RenPyApp() {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
 
-                val folder = DocumentFile.fromTreeUri(context, uri)
-
-                extractedFiles = folder?.listFiles()
-                    ?.filter {
-                        it.isFile &&
-                        it.name?.substringAfterLast(".", "")
-                            ?.lowercase() in listOf(
-                                "rpy", "txt", "json", "xml"
-                            )
-                    }
-                    ?.mapNotNull { document ->
-                        // Qovluqdakı fayllar aşağıda ayrıca oxunacaq.
-                        // Bu versiyada arxivdən çıxarılan fayllar əsas siyahıdır.
-                        null
-                    } ?: emptyList()
-
-                status = "Qovluq seçildi. Arxiv seçimi ilə faylları analiz edə bilərsən."
+                status = "Qovluq seçildi. ZIP/APK analizi üçün arxiv seç."
 
             } catch (e: Exception) {
                 status = "Qovluq xətası: ${e.message}"
+            }
+        }
+    }
+
+    fun decompileRpyc() {
+        if (rpycFiles.isEmpty()) {
+            status = "RPYC faylı tapılmadı."
+            return
+        }
+
+        loading = true
+
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val output = File(
+                        context.cacheDir,
+                        "renpy_decompiled"
+                    )
+
+                    output.deleteRecursively()
+                    output.mkdirs()
+
+                    val python = Python.getInstance()
+                    val module = python.getModule("rpyc_worker")
+
+                    val inputDir = File(
+                        context.cacheDir,
+                        "renpy_extracted"
+                    )
+
+                    val response = module.callAttr(
+                        "decompile_folder",
+                        inputDir.absolutePath,
+                        output.absolutePath
+                    )
+
+                    response.toString()
+                }
+
+                decompileInfo = result
+                status = "RPYC emalı tamamlandı. Nəticəni yoxla."
+
+            } catch (e: Exception) {
+                status = "Dekompilyasiya xətası: ${e.message}"
+            } finally {
+                loading = false
             }
         }
     }
@@ -156,14 +199,12 @@ fun RenPyApp() {
             surface = Color(0xFF1C2230)
         )
     ) {
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF10131C))
                 .padding(16.dp)
         ) {
-
             Text(
                 "RenPy Türkçe Pro",
                 fontSize = 25.sp,
@@ -192,20 +233,37 @@ fun RenPyApp() {
                 Text("OYUN QOVLUĞUNU SEÇ")
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                status,
-                color = Color(0xFF80CBC4)
-            )
-
             Spacer(Modifier.height(8.dp))
 
+            Button(
+                onClick = {
+                    decompileRpyc()
+                },
+                enabled = !loading && rpycFiles.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("RPYC FAYLLARINI AÇ")
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Text(status, color = Color(0xFF80CBC4))
+
             if (analysisInfo.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
                 Text(
                     analysisInfo,
                     color = Color.White,
                     fontSize = 14.sp
+                )
+            }
+
+            if (decompileInfo.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    decompileInfo,
+                    color = Color(0xFF80CBC4),
+                    fontSize = 12.sp
                 )
             }
 
@@ -222,13 +280,11 @@ fun RenPyApp() {
                     .fillMaxWidth()
             ) {
                 items(extractedFiles) { file ->
-
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                             .clickable {
-
                                 loading = true
                                 selectedFile = file.name
 
@@ -241,12 +297,12 @@ fun RenPyApp() {
                                         }
 
                                         status = "Fayl oxundu."
-
                                     } catch (e: Exception) {
-                                        fileContent = "Oxuma xətası: ${e.message}"
+                                        fileContent =
+                                            "Oxuma xətası: ${e.message}"
+                                    } finally {
+                                        loading = false
                                     }
-
-                                    loading = false
                                 }
                             },
                         colors = CardDefaults.cardColors(
@@ -273,10 +329,7 @@ fun RenPyApp() {
                 )
             }
 
-            Text(
-                "FAYL MƏZMUNU",
-                color = Color.White
-            )
+            Text("FAYL MƏZMUNU", color = Color.White)
 
             OutlinedTextField(
                 value = fileContent,
@@ -293,18 +346,17 @@ fun RenPyApp() {
     }
 }
 
-// ZIP və APK arxivindən faylların çıxarılması
 suspend fun extractArchive(
     context: android.content.Context,
     uri: Uri
 ): ExtractResult = withContext(Dispatchers.IO) {
 
     val root = File(context.cacheDir, "renpy_extracted")
-
     root.deleteRecursively()
     root.mkdirs()
 
     val textFiles = mutableListOf<File>()
+    val rpycFiles = mutableListOf<File>()
 
     var rpycCount = 0
     var rpaCount = 0
@@ -316,56 +368,41 @@ suspend fun extractArchive(
     )
 
     context.contentResolver.openInputStream(uri)?.use { input ->
-
         ZipInputStream(input).use { zip ->
-
             var entry = zip.nextEntry
 
             while (entry != null) {
-
                 if (!entry.isDirectory) {
-
                     totalCount++
 
-                    val name = entry.name
-                        .replace('\\', '/')
-
+                    val name = entry.name.replace('\\', '/')
                     val extension = name
                         .substringAfterLast(".", "")
                         .lowercase()
 
-                    if (extension == "rpyc") {
-                        rpycCount++
-                    }
-
-                    if (extension == "rpa") {
-                        rpaCount++
-                    }
-
                     val safeName = name.removePrefix("/")
-
                     val outputFile = File(root, safeName)
-                    val canonicalRoot = root.canonicalPath + File.separator
-                    val canonicalOutput = outputFile.canonicalPath
 
-                    val safePath = canonicalOutput.startsWith(canonicalRoot) &&
-                        !safeName.split("/").contains("..")
+                    val safePath =
+                        outputFile.canonicalPath.startsWith(
+                            root.canonicalPath + File.separator
+                        ) && !safeName.split("/").contains("..")
 
-                    if (
-                        safePath &&
-                        extension in allowedExtensions
-                    ) {
-
+                    if (safePath && (
+                        extension in allowedExtensions ||
+                        extension == "rpyc" ||
+                        extension == "rpymc"
+                    )) {
                         outputFile.parentFile?.mkdirs()
 
                         var written = 0L
 
                         outputFile.outputStream().use { output ->
-
                             val buffer = ByteArray(8192)
-                            var count: Int
 
-                            while (zip.read(buffer).also { count = it } != -1) {
+                            while (true) {
+                                val count = zip.read(buffer)
+                                if (count == -1) break
 
                                 written += count
                                 totalBytes += count
@@ -375,7 +412,7 @@ suspend fun extractArchive(
                                     totalBytes > 200L * 1024 * 1024
                                 ) {
                                     throw Exception(
-                                        "Arxiv çox böyükdür. Təhlükəsizlik limiti aşıldı."
+                                        "Arxiv təhlükəsizlik limitini aşdı."
                                     )
                                 }
 
@@ -383,7 +420,13 @@ suspend fun extractArchive(
                             }
                         }
 
-                        textFiles.add(outputFile)
+                        when (extension) {
+                            "rpyc", "rpymc" -> {
+                                rpycCount++
+                                rpycFiles.add(outputFile)
+                            }
+                            else -> textFiles.add(outputFile)
+                        }
                     }
                 }
 
@@ -391,11 +434,11 @@ suspend fun extractArchive(
                 entry = zip.nextEntry
             }
         }
-
     } ?: throw Exception("Fayl açıla bilmədi.")
 
     ExtractResult(
         textFiles = textFiles,
+        rpycFiles = rpycFiles,
         rpycCount = rpycCount,
         rpaCount = rpaCount,
         totalCount = totalCount
