@@ -1,42 +1,64 @@
 
 import os
-from rpycdec import decompile_file
+import subprocess
+from pathlib import Path
 
 
 def decompile_folder(input_dir, output_dir):
-    os.makedirs(output_dir, exist_ok=True)
+    source = Path(input_dir)
+    output = Path(output_dir)
+
+    output.mkdir(parents=True, exist_ok=True)
+
+    if not source.exists():
+        return {
+            "success": 0,
+            "failed": 0,
+            "results": ["Mənbə qovluğu tapılmadı."]
+        }
+
+    files = list(source.rglob("*.rpyc"))
+    files += list(source.rglob("*.rpymc"))
 
     success = 0
     failed = 0
-    errors = []
+    results = []
 
-    for root, dirs, files in os.walk(input_dir):
-        for filename in files:
+    for file in files:
+        try:
+            relative = file.relative_to(source)
+            target = output / relative.with_suffix(".rpy")
+            target.parent.mkdir(parents=True, exist_ok=True)
 
-            if not filename.lower().endswith((".rpyc", ".rpymc")):
-                continue
+            result = subprocess.run(
+                [
+                    "rpycdec",
+                    "decompile",
+                    str(file),
+                    "-o",
+                    str(target.parent)
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60
+            )
 
-            input_path = os.path.join(root, filename)
-
-            relative = os.path.relpath(input_path, input_dir)
-            output_name = relative[:-1]
-            output_path = os.path.join(output_dir, output_name)
-
-            try:
-                os.makedirs(
-                    os.path.dirname(output_path),
-                    exist_ok=True
+            if result.returncode == 0 and target.exists():
+                success += 1
+                results.append("OK: " + str(relative))
+            else:
+                failed += 1
+                results.append(
+                    "XƏTA: " + str(relative) + " " +
+                    result.stderr[:300]
                 )
 
-                decompile_file(input_path, output_path)
-                success += 1
-
-            except Exception as error:
-                failed += 1
-                errors.append(filename + ": " + str(error))
+        except Exception as error:
+            failed += 1
+            results.append("XƏTA: " + str(error))
 
     return {
         "success": success,
         "failed": failed,
-        "errors": errors
+        "results": results
     }
