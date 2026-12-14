@@ -1,163 +1,164 @@
+
 package com.renpy.turkce
 
 import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.Typeface
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import android.net.Uri
-import android.provider.OpenableColumns
-import android.graphics.drawable.GradientDrawable
 
 class MainActivity : Activity() {
 
+    private lateinit var statusText: TextView
+
+    private var selectedUri: Uri? = null
+    private var selectedType = ""
+
     private val bg = Color.rgb(20, 22, 32)
-    private val accent = Color.rgb(65, 95, 190)
-
-    private lateinit var status: TextView
-
-    companion object {
-        private const val PICK_ZIP = 101
-        private const val PICK_APK = 102
-        private const val PICK_FOLDER = 103
-    }
+    private val accent = Color.rgb(33, 100, 220)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createInterface()
+    }
+
+    private fun createBlueButton(
+        text: String,
+        onClick: () -> Unit
+    ): TextView {
+
+        return TextView(this).apply {
+            this.text = text
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(20, 20, 20, 20)
+
+            setBackgroundColor(accent)
+
+            isClickable = true
+            isFocusable = true
+
+            val params = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+
+            params.setMargins(0, 8, 0, 8)
+            layoutParams = params
+
+            setOnClickListener {
+                onClick()
+            }
+        }
+    }
+
+    private fun createInterface() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 35, 24, 30)
+            setPadding(20, 20, 20, 20)
             setBackgroundColor(bg)
+        }
+
+        val scroll = ScrollView(this)
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
 
         val title = TextView(this).apply {
             text = "RenPy Türkçe Pro"
-            textSize = 27f
+            textSize = 26f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setTypeface(null, Typeface.BOLD)
+            setPadding(10, 20, 10, 25)
         }
 
-        val subtitle = TextView(this).apply {
-            text = "Ren'Py Game Translator"
-            textSize = 15f
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-        }
+        content.addView(title)
 
-        root.addView(title)
-        root.addView(subtitle)
-
-        addButton(root, "📁 Oyun qovluğu seç") {
-            pickFolder()
-        }
-
-        addButton(root, "📦 ZIP faylı seç") {
-            pickFile(PICK_ZIP)
-        }
-
-        addButton(root, "📱 APK faylı seç") {
-            pickFile(PICK_APK)
-        }
-
-        addButton(root, "🔍 RPY fayllarını analiz et") {
-            showMessage("Əvvəlcə oyun seç.")
-        }
-
-        addButton(root, "🌐 Onlayn tərcümə") {
-            showMessage("Onlayn tərcümə hazırlanır.")
-        }
-
-        addButton(root, "📴 Oflayn tərcümə") {
-            showMessage("Oflayn tərcümə hazırlanır.")
-        }
-
-        status = TextView(this).apply {
-            text = "Hələ oyun seçilməyib."
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(5, 30, 5, 20)
-        }
-
-        root.addView(status)
-
-        root.addView(TextView(this).apply {
-            text = "RenPy Türkçe Pro • Version 1.0"
-            textSize = 13f
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 20, 0, 20)
+        content.addView(createBlueButton("Qovluq seç") {
+            selectFolder()
         })
 
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(bg)
-            isFillViewport = true
-            addView(root)
+        content.addView(createBlueButton("ZIP faylı seç") {
+            selectZip()
+        })
+
+        content.addView(createBlueButton("APK faylı seç") {
+            selectApk()
+        })
+
+        content.addView(createBlueButton("Layihəni analiz et") {
+            analyzeProject()
+        })
+
+        content.addView(createBlueButton("Tərcüməyə başla") {
+            startTranslation()
+        })
+
+        content.addView(createBlueButton("Təmizlə") {
+            selectedUri = null
+            selectedType = ""
+            statusText.text = "Məlumatlar təmizləndi."
+        })
+
+        val statusTitle = TextView(this).apply {
+            text = "Əməliyyat məlumatları"
+            textSize = 19f
+            setTextColor(Color.WHITE)
+            setPadding(5, 25, 5, 10)
         }
 
-        setContentView(scroll)
-    }
+        content.addView(statusTitle)
 
-    private fun addButton(
-        root: LinearLayout,
-        label: String,
-        action: () -> Unit
-    ) {
-        val button = Button(this).apply {
-            text = label
-            textSize = 16f
+        statusText = TextView(this).apply {
+            text = "RenPy layihəsi seçilməyib."
+            textSize = 15f
             setTextColor(Color.WHITE)
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            isAllCaps = false
-            background = GradientDrawable().apply {
-                setColor(accent)
-                cornerRadius = 18f
-            }
-            setOnClickListener { action() }
+            setPadding(15, 20, 15, 20)
+            setBackgroundColor(Color.rgb(40, 43, 55))
+            minHeight = 120
+            gravity = Gravity.TOP
         }
 
-        val params = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            65
+        content.addView(statusText)
+
+        scroll.addView(content)
+        root.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
         )
 
-        params.setMargins(0, 15, 0, 0)
-        root.addView(button, params)
+        setContentView(root)
     }
 
-    private fun pickFile(type: Int) {
+    private fun selectFolder() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        startActivityForResult(intent, 100)
+    }
+
+    private fun selectZip() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            this.type = "*/*"
-
-            if (type == PICK_ZIP) {
-                putExtra(
-                    Intent.EXTRA_MIME_TYPES,
-                    arrayOf("application/zip", "application/x-zip-compressed")
-                )
-            } else {
-                putExtra(
-                    Intent.EXTRA_MIME_TYPES,
-                    arrayOf("application/vnd.android.package-archive")
-                )
-            }
+            type = "application/zip"
         }
-
-        startActivityForResult(intent, type)
+        startActivityForResult(intent, 101)
     }
 
-    private fun pickFolder() {
-        startActivityForResult(
-            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
-            PICK_FOLDER
-        )
+    private fun selectApk() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/vnd.android.package-archive"
+        }
+        startActivityForResult(intent, 102)
     }
 
     override fun onActivityResult(
@@ -167,43 +168,53 @@ class MainActivity : Activity() {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        if (resultCode != RESULT_OK || data?.data == null) return
+        if (resultCode == RESULT_OK && data?.data != null) {
 
-        val uri = data.data!!
+            selectedUri = data.data
 
-        when (requestCode) {
-            PICK_ZIP -> showSelectedFile(uri, "ZIP")
-            PICK_APK -> showSelectedFile(uri, "APK")
-            PICK_FOLDER -> {
-                status.text = "Qovluq seçildi:\n$uri"
-                showMessage("Qovluq seçildi!")
+            selectedType = when (requestCode) {
+                100 -> "Qovluq"
+                101 -> "ZIP"
+                102 -> "APK"
+                else -> "Naməlum"
             }
+
+            if (requestCode == 100) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        data.data!!,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (e: Exception) {
+                    // İcazə alınmasa da seçilmiş URI saxlanılır.
+                }
+            }
+
+            statusText.text =
+                "$selectedType uğurla seçildi.\n\nURI:\n$selectedUri"
         }
     }
 
-    private fun showSelectedFile(uri: Uri, type: String) {
-        var name = "Naməlum fayl"
-
-        contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(
-                    OpenableColumns.DISPLAY_NAME
-                )
-                if (index >= 0) name = cursor.getString(index)
-            }
+    private fun analyzeProject() {
+        if (selectedUri == null) {
+            statusText.text = "Əvvəlcə qovluq, ZIP və ya APK seç."
+            return
         }
 
-        status.text = "$type faylı seçildi:\n$name"
-        showMessage("$type faylı seçildi!")
+        statusText.text =
+            "Seçilmiş fayl: $selectedType\n\n" +
+            "Layihə seçildi. Tam analiz modulu hələ hazırlanmalıdır."
     }
 
-    private fun showMessage(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    private fun startTranslation() {
+        if (selectedUri == null) {
+            statusText.text = "Əvvəlcə tərcümə ediləcək layihəni seç."
+            return
+        }
+
+        statusText.text =
+            "Tərcümə modulu hələ hazırlanır.\n\n" +
+            "Seçilmiş layihə: $selectedType"
     }
 }
