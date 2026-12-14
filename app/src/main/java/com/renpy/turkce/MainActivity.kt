@@ -4,20 +4,20 @@ import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
 import android.view.Gravity
-import android.widget.*
 import android.view.ViewGroup
+import android.widget.*
 
 class MainActivity : Activity() {
 
     private val bg = Color.rgb(20, 22, 32)
-    private val accent = Color.rgb(90, 120, 230)
+    private val accent = Color.rgb(65, 95, 190)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 35, 24, 24)
+            setPadding(24, 35, 24, 30)
             setBackgroundColor(bg)
         }
 
@@ -38,52 +38,45 @@ class MainActivity : Activity() {
         root.addView(title)
         root.addView(subtitle)
 
-        addButton(root, "📁 Oyun qovluğu seç") {
-            Toast.makeText(this, "Qovluq seçimi hazırlanacaq", Toast.LENGTH_SHORT).show()
+        addButton(root, "📁 Oyun qovluğu seç")
+        addButton(root, "📦 ZIP faylı seç")
+        addButton(root, "📱 APK faylı seç")
+        addButton(root, "🔍 RPY fayllarını analiz et")
+        addButton(root, "🌐 Onlayn tərcümə")
+        addButton(root, "📴 Oflayn tərcümə")
+
+        val footer = TextView(this).apply {
+            text = "RenPy Türkçe Pro • Version 1.0"
+            textSize = 13f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, 35, 0, 20)
         }
 
-        addButton(root, "📦 ZIP faylı seç") {
-            Toast.makeText(this, "ZIP seçimi hazırlanacaq", Toast.LENGTH_SHORT).show()
+        root.addView(footer)
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(bg)
+            isFillViewport = true
+            addView(root)
         }
 
-        addButton(root, "📱 APK faylı seç") {
-            Toast.makeText(this, "APK seçimi hazırlanacaq", Toast.LENGTH_SHORT).show()
-        }
-
-        addButton(root, "🔍 RPY fayllarını analiz et") {
-            Toast.makeText(this, "Analiz modulu hazırlanacaq", Toast.LENGTH_SHORT).show()
-        }
-
-        addButton(root, "🌐 Onlayn tərcümə") {
-            Toast.makeText(this, "Onlayn tərcümə modulu hazırlanacaq", Toast.LENGTH_SHORT).show()
-        }
-
-        addButton(root, "📴 Oflayn tərcümə") {
-            Toast.makeText(this, "Oflayn model hazırlanacaq", Toast.LENGTH_SHORT).show()
-        }
-
-        val scroll = ScrollView(this)
-        scroll.addView(root)
         setContentView(scroll)
     }
 
-    private fun addButton(
-        root: LinearLayout,
-        text: String,
-        action: () -> Unit
-    ) {
+    private fun addButton(root: LinearLayout, label: String) {
         val button = Button(this).apply {
-            this.text = text
+            text = label
             textSize = 16f
             setTextColor(Color.WHITE)
             setBackgroundColor(accent)
-            setOnClickListener { action() }
         }
 
         val params = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             60
         )
+
         params.setMargins(0, 15, 0, 0)
         root.addView(button, params)
     }
