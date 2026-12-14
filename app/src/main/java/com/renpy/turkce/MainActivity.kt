@@ -4,11 +4,13 @@ import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.graphics.drawable.GradientDrawable
 
 class MainActivity : Activity() {
 
@@ -37,6 +39,7 @@ class MainActivity : Activity() {
             textSize = 27f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
         }
 
         val subtitle = TextView(this).apply {
@@ -62,20 +65,20 @@ class MainActivity : Activity() {
         }
 
         addButton(root, "🔍 RPY fayllarını analiz et") {
-            showMessage("Əvvəlcə oyun faylı seçilməlidir.")
+            showMessage("Əvvəlcə oyun seç.")
         }
 
         addButton(root, "🌐 Onlayn tərcümə") {
-            showMessage("Onlayn tərcümə modulu hazırlanır.")
+            showMessage("Onlayn tərcümə hazırlanır.")
         }
 
         addButton(root, "📴 Oflayn tərcümə") {
-            showMessage("Oflayn tərcümə modulu hazırlanır.")
+            showMessage("Oflayn tərcümə hazırlanır.")
         }
 
         status = TextView(this).apply {
-            text = "Hələ heç bir oyun seçilməyib."
-            textSize = 15f
+            text = "Hələ oyun seçilməyib."
+            textSize = 16f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(5, 30, 5, 20)
@@ -83,15 +86,13 @@ class MainActivity : Activity() {
 
         root.addView(status)
 
-        val footer = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "RenPy Türkçe Pro • Version 1.0"
             textSize = 13f
             setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
             setPadding(0, 20, 0, 20)
-        }
-
-        root.addView(footer)
+        })
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(bg)
@@ -111,13 +112,20 @@ class MainActivity : Activity() {
             text = label
             textSize = 16f
             setTextColor(Color.WHITE)
-            setBackgroundColor(accent)
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            isAllCaps = false
+            background = GradientDrawable().apply {
+                setColor(accent)
+                cornerRadius = 18f
+            }
             setOnClickListener { action() }
         }
 
         val params = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            60
+            65
         )
 
         params.setMargins(0, 15, 0, 0)
@@ -132,10 +140,7 @@ class MainActivity : Activity() {
             if (type == PICK_ZIP) {
                 putExtra(
                     Intent.EXTRA_MIME_TYPES,
-                    arrayOf(
-                        "application/zip",
-                        "application/x-zip-compressed"
-                    )
+                    arrayOf("application/zip", "application/x-zip-compressed")
                 )
             } else {
                 putExtra(
@@ -149,8 +154,10 @@ class MainActivity : Activity() {
     }
 
     private fun pickFolder() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        startActivityForResult(intent, PICK_FOLDER)
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
+            PICK_FOLDER
+        )
     }
 
     override fun onActivityResult(
@@ -160,36 +167,16 @@ class MainActivity : Activity() {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        if (resultCode != RESULT_OK || data?.data == null) {
-            return
-        }
+        if (resultCode != RESULT_OK || data?.data == null) return
 
         val uri = data.data!!
 
         when (requestCode) {
-            PICK_ZIP -> {
-                showSelectedFile(uri, "ZIP")
-            }
-
-            PICK_APK -> {
-                showSelectedFile(uri, "APK")
-            }
-
+            PICK_ZIP -> showSelectedFile(uri, "ZIP")
+            PICK_APK -> showSelectedFile(uri, "APK")
             PICK_FOLDER -> {
-                try {
-                    val flags = data.flags and
-                        (Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-
-                    contentResolver.takePersistableUriPermission(
-                        uri,
-                        flags
-                    )
-                } catch (_: Exception) {
-                }
-
                 status.text = "Qovluq seçildi:\n$uri"
-                showMessage("Oyun qovluğu seçildi!")
+                showMessage("Qovluq seçildi!")
             }
         }
     }
@@ -197,36 +184,26 @@ class MainActivity : Activity() {
     private fun showSelectedFile(uri: Uri, type: String) {
         var name = "Naməlum fayl"
 
-        try {
-            contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val index = cursor.getColumnIndex(
-                        OpenableColumns.DISPLAY_NAME
-                    )
-
-                    if (index >= 0) {
-                        name = cursor.getString(index)
-                    }
-                }
+        contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(
+                    OpenableColumns.DISPLAY_NAME
+                )
+                if (index >= 0) name = cursor.getString(index)
             }
-        } catch (_: Exception) {
         }
 
         status.text = "$type faylı seçildi:\n$name"
-        showMessage("$type faylı uğurla seçildi!")
+        showMessage("$type faylı seçildi!")
     }
 
     private fun showMessage(message: String) {
-        Toast.makeText(
-            this,
-            message,
-            Toast.LENGTH_SHORT
-        ).show()
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 }
