@@ -5,17 +5,18 @@ import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
-import android.net.Uri
-import android.provider.DocumentsContract
-import java.util.zip.ZipInputStream
 import java.io.ByteArrayOutputStream
+import java.util.zip.ZipInputStream
 
 class MainActivity : Activity() {
 
     private lateinit var statusText: TextView
+
     private var selectedUri: Uri? = null
     private var selectedType = ""
 
@@ -27,6 +28,13 @@ class MainActivity : Activity() {
         val text: String
     )
 
+    private data class Analysis(
+        val files: MutableList<String> = mutableListOf(),
+        val counts: MutableMap<String, Int> = mutableMapOf(),
+        val readable: MutableList<RpyFile> = mutableListOf(),
+        var unreadable: Int = 0
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createInterface()
@@ -36,6 +44,7 @@ class MainActivity : Activity() {
         text: String,
         action: () -> Unit
     ): TextView {
+
         return TextView(this).apply {
             this.text = text
             textSize = 16f
@@ -58,6 +67,7 @@ class MainActivity : Activity() {
     }
 
     private fun createInterface() {
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 20, 20, 20)
@@ -65,6 +75,7 @@ class MainActivity : Activity() {
         }
 
         val scroll = ScrollView(this)
+
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -84,11 +95,14 @@ class MainActivity : Activity() {
         })
 
         content.addView(createBlueButton("ZIP faylı seç") {
-            selectZip()
+            selectFile(101, "application/zip")
         })
 
         content.addView(createBlueButton("APK faylı seç") {
-            selectApk()
+            selectFile(
+                102,
+                "application/vnd.android.package-archive"
+            )
         })
 
         content.addView(createBlueButton("Layihəni analiz et") {
@@ -96,7 +110,8 @@ class MainActivity : Activity() {
         })
 
         content.addView(createBlueButton("Tərcüməyə başla") {
-            startTranslation()
+            statusText.text =
+                "Tərcümə mühərriki növbəti mərhələdə əlavə ediləcək."
         })
 
         content.addView(createBlueButton("Təmizlə") {
@@ -114,11 +129,11 @@ class MainActivity : Activity() {
 
         statusText = TextView(this).apply {
             text = "RenPy layihəsi seçilməyib."
-            textSize = 15f
+            textSize = 14f
             setTextColor(Color.WHITE)
             setPadding(15, 20, 15, 20)
             setBackgroundColor(Color.rgb(40, 43, 55))
-            minHeight = 150
+            minHeight = 180
         }
 
         content.addView(statusText)
@@ -142,20 +157,13 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun selectZip() {
+    private fun selectFile(request: Int, mime: String) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/zip"
+            type = mime
         }
-        startActivityForResult(intent, 101)
-    }
 
-    private fun selectApk() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/vnd.android.package-archive"
-        }
-        startActivityForResult(intent, 102)
+        startActivityForResult(intent, request)
     }
 
     override fun onActivityResult(
@@ -174,16 +182,14 @@ class MainActivity : Activity() {
             100 -> "Qovluq"
             101 -> "ZIP"
             102 -> "APK"
-            else -> "Naməlum"
+            else -> ""
         }
 
         try {
             contentResolver.takePersistableUriPermission(
                 uri,
-                data.flags and (
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
+                data.flags and
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
         } catch (_: Exception) {
         }
@@ -192,6 +198,7 @@ class MainActivity : Activity() {
     }
 
     private fun analyzeProject() {
+
         val uri = selectedUri
 
         if (uri == null) {
@@ -199,19 +206,20 @@ class MainActivity : Activity() {
             return
         }
 
+        val type = selectedType
+
         statusText.text = "Analiz aparılır..."
 
         Thread {
             try {
-                val files = when (selectedType) {
-                    "ZIP" -> scanArchive(uri)
-                    "APK" -> scanArchive(uri)
+                val result = when (type) {
+                    "APK", "ZIP" -> scanArchive(uri)
                     "Qovluq" -> scanFolder(uri)
-                    else -> emptyList()
+                    else -> Analysis()
                 }
 
                 runOnUiThread {
-                    showResults(files)
+                    showResults(result)
                 }
 
             } catch (e: Exception) {
@@ -223,31 +231,70 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun scanArchive(uri: Uri): List<RpyFile> {
-        val results = mutableListOf<RpyFile>()
+    private fun getExtension(name: String): String {
+        return name.substringAfterLast(
+            ".",
+            "digər"
+        ).lowercase()
+    }
+
+    private fun registerFile(
+        result: Analysis,
+        name: String,
+        text: String? = null
+    ) {
+
+        result.files.add(name)
+
+        val ext = getExtension(name)
+
+        result.counts[ext] =
+            (result.counts[ext] ?: 0) + 1
+
+        if (text != null) {
+            result.readable.add(
+                RpyFile(name, text)
+            )
+        } else if (
+            ext == "rpy" ||
+            ext == "txt"
+        ) {
+            result.unreadable++
+        }
+    }
+
+    private fun scanArchive(uri: Uri): Analysis {
+
+        val result = Analysis()
 
         val input = contentResolver.openInputStream(uri)
             ?: throw Exception("Fayl açıla bilmədi.")
 
         ZipInputStream(input).use { zip ->
+
             var entry = zip.nextEntry
 
-            while (entry != null && results.size < 200) {
+            while (entry != null && result.files.size < 2000) {
 
-                val name = entry.name.lowercase()
+                if (!entry.isDirectory) {
 
-                if (!entry.isDirectory &&
-                    (name.endsWith(".rpy") ||
-                     name.endsWith(".txt"))
-                ) {
-                    val bytes = readLimited(zip, 2_000_000)
+                    val name = entry.name
 
-                    results.add(
-                        RpyFile(
-                            entry.name,
-                            String(bytes, Charsets.UTF_8)
-                        )
-                    )
+                    val ext = getExtension(name)
+
+                    if (ext == "rpy" || ext == "txt") {
+
+                        val bytes = readLimited(zip, 2_000_000)
+
+                        val text = bytes?.let {
+                            String(it, Charsets.UTF_8)
+                        }
+
+                        registerFile(result, name, text)
+
+                    } else {
+                        registerFile(result, name)
+                    }
                 }
 
                 zip.closeEntry()
@@ -255,25 +302,29 @@ class MainActivity : Activity() {
             }
         }
 
-        return results
+        return result
     }
 
-    private fun scanFolder(uri: Uri): List<RpyFile> {
-        val results = mutableListOf<RpyFile>()
-        val rootId = DocumentsContract.getTreeDocumentId(uri)
+    private fun scanFolder(uri: Uri): Analysis {
 
-        scanDirectory(uri, rootId, results, 0)
+        val result = Analysis()
 
-        return results
+        val rootId =
+            DocumentsContract.getTreeDocumentId(uri)
+
+        scanDirectory(uri, rootId, result, 0)
+
+        return result
     }
 
     private fun scanDirectory(
         treeUri: Uri,
         documentId: String,
-        results: MutableList<RpyFile>,
+        result: Analysis,
         depth: Int
     ) {
-        if (depth > 15 || results.size >= 200) return
+
+        if (depth > 15 || result.files.size >= 2000) return
 
         val childrenUri =
             DocumentsContract.buildChildDocumentsUriUsingTree(
@@ -295,42 +346,59 @@ class MainActivity : Activity() {
             null
         )?.use { cursor ->
 
-            while (cursor.moveToNext() && results.size < 200) {
+            while (
+                cursor.moveToNext() &&
+                result.files.size < 2000
+            ) {
 
                 val id = cursor.getString(0)
                 val name = cursor.getString(1)
                 val mime = cursor.getString(2)
 
-                if (mime ==
+                if (
+                    mime ==
                     DocumentsContract.Document.MIME_TYPE_DIR
                 ) {
+
                     scanDirectory(
                         treeUri,
                         id,
-                        results,
+                        result,
                         depth + 1
                     )
 
-                } else if (
-                    name.endsWith(".rpy", true) ||
-                    name.endsWith(".txt", true)
-                ) {
-                    val fileUri =
-                        DocumentsContract.buildDocumentUriUsingTree(
-                            treeUri,
-                            id
-                        )
+                } else {
 
-                    contentResolver.openInputStream(fileUri)?.use {
-                        results.add(
-                            RpyFile(
-                                name,
-                                String(
-                                    readLimited(it, 2_000_000),
-                                    Charsets.UTF_8
-                                )
+                    val ext = getExtension(name)
+
+                    if (ext == "rpy" || ext == "txt") {
+
+                        val fileUri =
+                            DocumentsContract.buildDocumentUriUsingTree(
+                                treeUri,
+                                id
                             )
-                        )
+
+                        val text = try {
+                            contentResolver
+                                .openInputStream(fileUri)
+                                ?.use {
+                                    readLimited(it, 2_000_000)
+                                        ?.let { bytes ->
+                                            String(
+                                                bytes,
+                                                Charsets.UTF_8
+                                            )
+                                        }
+                                }
+                        } catch (_: Exception) {
+                            null
+                        }
+
+                        registerFile(result, name, text)
+
+                    } else {
+                        registerFile(result, name)
                     }
                 }
             }
@@ -340,19 +408,22 @@ class MainActivity : Activity() {
     private fun readLimited(
         input: java.io.InputStream,
         limit: Int
-    ): ByteArray {
+    ): ByteArray? {
+
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var total = 0
 
         while (true) {
+
             val count = input.read(buffer)
+
             if (count == -1) break
 
             total += count
 
             if (total > limit) {
-                throw Exception("Fayl 2 MB limitini keçir.")
+                return null
             }
 
             output.write(buffer, 0, count)
@@ -362,6 +433,7 @@ class MainActivity : Activity() {
     }
 
     private fun extractDialogue(text: String): List<String> {
+
         val result = mutableListOf<String>()
 
         val regex = Regex(
@@ -369,12 +441,16 @@ class MainActivity : Activity() {
         )
 
         for (line in text.lines()) {
+
             val match = regex.find(line)
 
             if (match != null) {
-                val dialogue = match.groupValues[1].trim()
 
-                if (dialogue.isNotEmpty() &&
+                val dialogue =
+                    match.groupValues[1].trim()
+
+                if (
+                    dialogue.isNotEmpty() &&
                     !dialogue.startsWith("{")
                 ) {
                     result.add(dialogue)
@@ -385,42 +461,86 @@ class MainActivity : Activity() {
         return result
     }
 
-    private fun showResults(files: List<RpyFile>) {
-        val dialogues = files.flatMap {
+    private fun showResults(result: Analysis) {
+
+        val dialogues = result.readable.flatMap {
             extractDialogue(it.text)
         }
 
-        val preview = dialogues.take(12).mapIndexed { index, text ->
-            "${index + 1}. $text"
-        }.joinToString("\n\n")
+        val output = StringBuilder()
 
-        statusText.text = buildString {
-            append("ANALİZ TAMAMLANDI\n\n")
-            append("Tapılan fayllar: ${files.size}\n")
-            append("Tapılan mətnlər: ${dialogues.size}\n\n")
-            append("MƏTN NÜMUNƏLƏRİ:\n\n")
+        output.append("ANALİZ TAMAMLANDI\n\n")
 
-            append(
-                if (preview.isEmpty())
-                    "Tərcüməyə uyğun mətn tapılmadı."
-                else preview
-            )
+        output.append("ÜMUMİ FAYL SAYI: ")
+        output.append(result.files.size)
+        output.append("\n")
 
-            if (dialogues.size > 12) {
-                append(
-                    "\n\nDaha ${dialogues.size - 12} mətn tapıldı."
-                )
+        output.append("OXUNA BİLƏN MƏTN FAYLLARI: ")
+        output.append(result.readable.size)
+        output.append("\n")
+
+        output.append("OXUNA BİLMƏYƏN MƏTN FAYLLARI: ")
+        output.append(result.unreadable)
+        output.append("\n\n")
+
+        output.append("FAYL FORMATLARI:\n")
+
+        val important = listOf(
+            "rpy", "rpyc", "rpa", "txt",
+            "json", "xml", "so", "dex",
+            "png", "jpg", "webp"
+        )
+
+        for (ext in important) {
+            val count = result.counts[ext] ?: 0
+
+            if (count > 0) {
+                output.append("$ext: $count\n")
             }
         }
-    }
 
-    private fun startTranslation() {
-        if (selectedUri == null) {
-            statusText.text = "Əvvəlcə layihə seç."
-            return
+        output.append("\nDİGƏR FORMATLAR:\n")
+
+        for ((ext, count) in result.counts) {
+            if (ext !in important) {
+                output.append("$ext: $count\n")
+            }
         }
 
-        statusText.text =
-            "Tərcümə mühərriki növbəti mərhələdə əlavə ediləcək."
+        output.append("\nFAYLLARIN SİYAHISI:\n\n")
+
+        for ((index, name) in result.files.take(80).withIndex()) {
+            output.append("${index + 1}. $name\n")
+        }
+
+        if (result.files.size > 80) {
+            output.append(
+                "\nDaha ${result.files.size - 80} fayl var.\n"
+            )
+        }
+
+        output.append("\nTAPILAN DİALOQLAR: ")
+        output.append(dialogues.size)
+
+        output.append("\n\nMƏTN NÜMUNƏLƏRİ:\n\n")
+
+        if (dialogues.isEmpty()) {
+            output.append(
+                "Açıq dialoq tapılmadı.\n"
+            )
+        } else {
+            for ((index, dialogue) in
+                dialogues.take(20).withIndex()
+            ) {
+                output.append("${index + 1}. $dialogue\n\n")
+            }
+        }
+
+        output.append(
+            "\nQEYD: RPA və RPYC faylları hələ açılmır. " +
+            "Onlar yalnız aşkarlanır və sayılır."
+        )
+
+        statusText.text = output.toString()
     }
 }
