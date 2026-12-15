@@ -70,6 +70,10 @@ fun RenPyApp() {
         mutableStateOf("")
     }
 
+    var selectedBatchSize by remember {
+        mutableIntStateOf(5)
+    }
+
     var status by remember {
         mutableStateOf("Oyun seçilməyib")
     }
@@ -118,7 +122,6 @@ fun RenPyApp() {
                     extractedFiles = result.textFiles
                     rpycFiles = result.rpycFiles
 
-                    // Yeni oyun seçildikdə köhnə nəticələri sil.
                     File(
                         context.cacheDir,
                         "translation.json"
@@ -216,12 +219,12 @@ fun RenPyApp() {
                     Yaradılan RPY faylları: ${result.second.size}
                 """.trimIndent()
 
-                status = "Dekom­pilyasiya tamamlandı."
+                status = "Dekompilyasiya tamamlandı."
 
             } catch (e: Exception) {
 
                 info = Log.getStackTraceString(e)
-                status = "Dekom­pilyasiya xətası: ${e.message}"
+                status = "Dekompilyasiya xətası: ${e.message}"
 
             } finally {
                 loading = false
@@ -395,7 +398,9 @@ fun RenPyApp() {
 
             try {
 
-                translator = HybridRenPyTranslator()
+                translator = HybridRenPyTranslator(
+                    batchSize = selectedBatchSize
+                )
 
                 status = "Hibrid tərcümə başladılır..."
 
@@ -417,6 +422,7 @@ fun RenPyApp() {
                 info = """
                     HİBRİD TƏRCÜMƏ TAMAMLANDI
 
+                    Sorğu ölçüsü: $selectedBatchSize
                     Ümumi mətn: ${result.total}
                     Tamamlanan: ${result.completed}
 
@@ -592,7 +598,61 @@ fun RenPyApp() {
                     fontSize = 11.sp
                 )
 
+                // SORĞU ÖLÇÜSÜ SEÇİMİ
+
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    "BİR SORĞUDA MƏTN SAYI",
+                    color = Color.White,
+                    fontSize = 14.sp
+                )
+
                 Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+
+                    listOf(5, 10, 15, 25).forEach { amount ->
+
+                        if (selectedBatchSize == amount) {
+
+                            Button(
+                                onClick = {
+                                    selectedBatchSize = amount
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = !loading,
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Text("$amount")
+                            }
+
+                        } else {
+
+                            OutlinedButton(
+                                onClick = {
+                                    selectedBatchSize = amount
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = !loading,
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Text("$amount")
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    "Seçilən: $selectedBatchSize mətn / sorğu",
+                    color = Color(0xFF80CBC4),
+                    fontSize = 12.sp
+                )
+
+                Spacer(Modifier.height(10.dp))
 
                 Button(
                     onClick = {
