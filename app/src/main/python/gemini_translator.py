@@ -127,9 +127,22 @@ Texts:
             ).get("parts", [])
 
             response_text = "".join(
-                part.get("text", "")
-                for part in parts
-            )
+    part.get("text", "")
+    for part in parts
+)
+
+print("GEMINI XAM CAVABI:")
+print(response_text)
+
+if not response_text.strip():
+    raise Exception("Gemini boş cavab qaytardı.")
+
+parsed = extract_json(response_text)
+
+print("GEMINI JSON CAVABI:")
+print(json.dumps(parsed, ensure_ascii=False))
+
+return parsed
 
             if not response_text:
                 raise Exception(
