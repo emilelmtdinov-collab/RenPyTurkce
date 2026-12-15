@@ -2,34 +2,33 @@ import os
 import re
 import json
 import ast
-import traceback
 
+STRING = r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\' '
 
-STRING_PATTERN = r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+# Sondakı boşluğu silərək istifadə edirik.
+STRING = STRING.rstrip()
+
 DIALOGUE_RE = re.compile(
     r'^\s*(?:(?P<speaker>[A-Za-z_]\w*)\s+)?'
-    r'(?P<text>' + STRING_PATTERN + r')\s*(?:#.*)?$'
+    r'(?P<text>' + STRING + r')\s*(?:#.*)?$'
 )
 
 MENU_RE = re.compile(
-    r'^\s*(?P<text>' + STRING_PATTERN + r')\s*:\s*(?:#.*)?$'
+    r'^\s*(?P<text>' + STRING + r')\s*:\s*(?:#.*)?$'
 )
 
 SCREEN_RE = re.compile(
     r'^\s*(?P<kind>textbutton|text)\s+'
-    r'(?P<text>' + STRING_PATTERN + r')'
+    r'(?P<text>' + STRING + r')'
 )
 
 
 def decode_text(value):
     try:
         result = ast.literal_eval(value)
-        if isinstance(result, str):
-            return result
+        return result if isinstance(result, str) else None
     except Exception:
-        pass
-
-    return None
+        return None
 
 
 def get_indent(line):
@@ -37,43 +36,33 @@ def get_indent(line):
 
 
 def analyze_file(file_path, relative_path):
+
     results = []
     menu_indent = None
 
-    with open(
-        file_path,
-        "r",
-        encoding="utf-8-sig"
-    ) as file:
-        lines = file.readlines()
+    with open(file_path, "r", encoding="utf-8-sig") as f:
+        lines = f.readlines()
 
-    for line_number, line in enumerate(lines, start=1):
+    for line_number, line in enumerate(lines, 1):
 
-        stripped = line.strip()
-
-        if not stripped or stripped.startswith("#"):
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
 
         indent = get_indent(line)
 
-        # Menu başlanğıcı
         if re.match(r"^\s*menu\s*:", line):
             menu_indent = indent
             continue
 
-        # Menu blokunun bitməsi
         if menu_indent is not None and indent <= menu_indent:
             menu_indent = None
 
-        # Menu seçimləri
         if menu_indent is not None and indent > menu_indent:
 
             match = MENU_RE.match(line)
 
             if match:
-                original = decode_text(
-                    match.group("text")
-                )
+                original = decode_text(match.group("text"))
 
                 if original is not None:
                     results.append({
@@ -87,13 +76,10 @@ def analyze_file(file_path, relative_path):
 
                 continue
 
-        # Ekran mətnləri
         match = SCREEN_RE.match(line)
 
         if match:
-            original = decode_text(
-                match.group("text")
-            )
+            original = decode_text(match.group("text"))
 
             if original is not None:
                 results.append({
@@ -107,13 +93,10 @@ def analyze_file(file_path, relative_path):
 
             continue
 
-        # Dialoqlar və narrasiya
         match = DIALOGUE_RE.match(line)
 
         if match:
-            original = decode_text(
-                match.group("text")
-            )
+            original = decode_text(match.group("text"))
 
             if original is not None:
                 results.append({
@@ -130,14 +113,12 @@ def analyze_file(file_path, relative_path):
 
 def analyze_folder(input_folder, output_json):
 
+    if not os.path.isdir(input_folder):
+        raise FileNotFoundError(input_folder)
+
     translations = []
     file_count = 0
     errors = []
-
-    if not os.path.isdir(input_folder):
-        raise FileNotFoundError(
-            "RPY qovluğu tapılmadı: " + input_folder
-        )
 
     for root, dirs, files in os.walk(input_folder):
 
@@ -149,35 +130,25 @@ def analyze_folder(input_folder, output_json):
             if not filename.lower().endswith(".rpy"):
                 continue
 
-            file_path = os.path.join(
-                root,
-                filename
-            )
+            path = os.path.join(root, filename)
 
-            relative_path = os.path.relpath(
-                file_path,
-                input_folder
+            relative = os.path.relpath(
+                path, input_folder
             )
 
             try:
-                extracted = analyze_file(
-                    file_path,
-                    relative_path
+                translations.extend(
+                    analyze_file(path, relative)
                 )
-
-                translations.extend(extracted)
                 file_count += 1
 
-            except Exception:
+            except Exception as error:
                 errors.append({
-                    "file": relative_path,
-                    "error": traceback.format_exc()
+                    "file": relative,
+                    "error": str(error)
                 })
 
-    for index, item in enumerate(
-        translations,
-        start=1
-    ):
+    for index, item in enumerate(translations, 1):
         item["id"] = index
 
     output = {
@@ -191,20 +162,15 @@ def analyze_folder(input_folder, output_json):
         "translations": translations
     }
 
-    parent = os.path.dirname(output_json)
+    os.makedirs(
+        os.path.dirname(output_json) or ".",
+        exist_ok=True
+    )
 
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-
-    with open(
-        output_json,
-        "w",
-        encoding="utf-8"
-    ) as file:
-
+    with open(output_json, "w", encoding="utf-8") as f:
         json.dump(
             output,
-            file,
+            f,
             ensure_ascii=False,
             indent=2
         )
