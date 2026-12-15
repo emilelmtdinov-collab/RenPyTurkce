@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -55,14 +57,41 @@ fun RenPyApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var extractedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
-    var rpycFiles by remember { mutableStateOf<List<File>>(emptyList()) }
-    var selectedFile by remember { mutableStateOf<String?>(null) }
-    var fileContent by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Oyun seçilməyib") }
-    var loading by remember { mutableStateOf(false) }
-    var analysisInfo by remember { mutableStateOf("") }
-    var decompileInfo by remember { mutableStateOf("") }
+    var extractedFiles by remember {
+        mutableStateOf<List<File>>(emptyList())
+    }
+
+    var rpycFiles by remember {
+        mutableStateOf<List<File>>(emptyList())
+    }
+
+    var selectedFile by remember {
+        mutableStateOf<File?>(null)
+    }
+
+    var fileContent by remember {
+        mutableStateOf("")
+    }
+
+    var status by remember {
+        mutableStateOf("Oyun seçilməyib")
+    }
+
+    var loading by remember {
+        mutableStateOf(false)
+    }
+
+    var analysisInfo by remember {
+        mutableStateOf("")
+    }
+
+    var decompileInfo by remember {
+        mutableStateOf("")
+    }
+
+    var showFileContent by remember {
+        mutableStateOf(false)
+    }
 
     val archivePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -73,6 +102,7 @@ fun RenPyApp() {
             rpycFiles = emptyList()
             fileContent = ""
             selectedFile = null
+            showFileContent = false
             analysisInfo = ""
             decompileInfo = ""
 
@@ -93,6 +123,7 @@ fun RenPyApp() {
                     """.trimIndent()
 
                     status = "Arxiv uğurla açıldı."
+
                 } catch (e: Exception) {
                     status = "Xəta: ${e.message}"
                 } finally {
@@ -114,8 +145,15 @@ fun RenPyApp() {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val input = File(context.cacheDir, "renpy_extracted")
-                    val output = File(context.cacheDir, "renpy_decompiled")
+                    val input = File(
+                        context.cacheDir,
+                        "renpy_extracted"
+                    )
+
+                    val output = File(
+                        context.cacheDir,
+                        "renpy_decompiled"
+                    )
 
                     output.deleteRecursively()
                     output.mkdirs()
@@ -134,16 +172,25 @@ fun RenPyApp() {
                     val generatedFiles = output.walkTopDown()
                         .filter {
                             it.isFile &&
-                            it.extension.equals("rpy", ignoreCase = true)
+                            it.extension.equals(
+                                "rpy",
+                                ignoreCase = true
+                            )
                         }
                         .toList()
 
-                    Triple(pythonResult, generatedFiles, output)
+                    Triple(
+                        pythonResult,
+                        generatedFiles,
+                        output
+                    )
                 }
 
                 extractedFiles = (
                     extractedFiles + result.second
-                ).distinctBy { it.absolutePath }
+                ).distinctBy {
+                    it.absolutePath
+                }
 
                 decompileInfo = """
                     PYTHON NƏTİCƏSİ:
@@ -153,7 +200,7 @@ fun RenPyApp() {
                     Yaradılan RPY faylları: ${result.second.size}
                 """.trimIndent()
 
-                status = "Dekom­pilyasiya yoxlaması tamamlandı."
+                status = "Dekom­pilyasiya tamamlandı."
 
             } catch (e: Exception) {
                 decompileInfo = Log.getStackTraceString(e)
@@ -177,6 +224,7 @@ fun RenPyApp() {
                 .background(Color(0xFF10131C))
                 .padding(16.dp)
         ) {
+
             Text(
                 "RenPy Türkçe Pro",
                 fontSize = 25.sp,
@@ -198,7 +246,9 @@ fun RenPyApp() {
             Spacer(Modifier.height(8.dp))
 
             Button(
-                onClick = { startDecompilation() },
+                onClick = {
+                    startDecompilation()
+                },
                 enabled = !loading && rpycFiles.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -207,97 +257,165 @@ fun RenPyApp() {
 
             Spacer(Modifier.height(12.dp))
 
-            Text(status, color = Color(0xFF80CBC4))
+            Text(
+                status,
+                color = Color(0xFF80CBC4),
+                fontSize = 13.sp
+            )
 
             if (analysisInfo.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+
                 Text(
                     analysisInfo,
                     color = Color.White,
-                    fontSize = 14.sp
+                    fontSize = 13.sp
                 )
             }
 
             if (decompileInfo.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
+
                 Text(
                     decompileInfo,
                     color = Color(0xFFFFD180),
-                    fontSize = 12.sp
+                    fontSize = 11.sp
                 )
             }
 
             Spacer(Modifier.height(10.dp))
 
-            Text(
-                "TAPILAN MƏTN FAYLLARI",
-                color = Color.White
-            )
+            if (!showFileContent) {
 
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                items(extractedFiles) { file ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clickable {
-                                selectedFile = file.name
+                Text(
+                    "TAPILAN MƏTN FAYLLARI (${extractedFiles.size})",
+                    color = Color.White
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    items(
+                        items = extractedFiles,
+                        key = { it.absolutePath }
+                    ) { file ->
+
+                        Card(
+                            onClick = {
+                                selectedFile = file
+                                showFileContent = true
+                                fileContent = "Mətn yüklənir..."
                                 loading = true
 
                                 scope.launch {
                                     try {
-                                        fileContent = withContext(Dispatchers.IO) {
-                                            file.readText(Charsets.UTF_8)
-                                        }
-                                        status = "Fayl oxundu."
+                                        val content =
+                                            withContext(Dispatchers.IO) {
+                                                file.readText(
+                                                    Charsets.UTF_8
+                                                )
+                                            }
+
+                                        fileContent = content
+                                        status = "Fayl uğurla oxundu."
+
                                     } catch (e: Exception) {
                                         fileContent =
                                             "Oxuma xətası: ${e.message}"
+
+                                        status = "Fayl oxuna bilmədi."
+
                                     } finally {
                                         loading = false
                                     }
                                 }
                             },
-                        colors = CardDefaults.cardColors(
-                            containerColor = Color(0xFF202A3A)
-                        )
-                    ) {
-                        Text(
-                            file.name,
-                            color = Color.White,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = Color(0xFF202A3A)
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                Text(
+                                    file.name,
+                                    color = Color.White,
+                                    fontSize = 15.sp
+                                )
+
+                                Text(
+                                    file.absolutePath,
+                                    color = Color.LightGray,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            if (loading) {
-                CircularProgressIndicator()
-            }
+            } else {
 
-            selectedFile?.let {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        selectedFile?.name ?: "Fayl",
+                        color = Color.White,
+                        fontSize = 16.sp
+                    )
+
+                    Text(
+                        "GERİ",
+                        color = Color(0xFF80CBC4),
+                        modifier = Modifier.clickable {
+                            showFileContent = false
+                            selectedFile = null
+                            fileContent = ""
+                        }
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+
                 Text(
-                    "Seçilmiş fayl: $it",
-                    color = Color(0xFF80CBC4)
+                    selectedFile?.absolutePath ?: "",
+                    color = Color.LightGray,
+                    fontSize = 10.sp
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = fileContent,
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    placeholder = {
+                        Text("Mətn burada görünəcək...")
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFF448AFF),
+                        unfocusedBorderColor = Color.Gray
+                    )
                 )
             }
 
-            Text("FAYL MƏZMUNU", color = Color.White)
-
-            OutlinedTextField(
-                value = fileContent,
-                onValueChange = {},
-                readOnly = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp),
-                placeholder = {
-                    Text("Mətn burada görünəcək...")
-                }
-            )
+            if (loading) {
+                Spacer(Modifier.height(8.dp))
+                CircularProgressIndicator()
+            }
         }
     }
 }
@@ -307,7 +425,10 @@ suspend fun extractArchive(
     uri: Uri
 ): ExtractResult = withContext(Dispatchers.IO) {
 
-    val root = File(context.cacheDir, "renpy_extracted")
+    val root = File(
+        context.cacheDir,
+        "renpy_extracted"
+    )
 
     root.deleteRecursively()
     root.mkdirs()
@@ -321,22 +442,30 @@ suspend fun extractArchive(
     var totalBytes = 0L
 
     val allowedExtensions = setOf(
-        "rpy", "txt", "json", "xml"
+        "rpy",
+        "txt",
+        "json",
+        "xml"
     )
 
     context.contentResolver.openInputStream(uri)?.use { input ->
+
         ZipInputStream(input).use { zip ->
 
             var entry = zip.nextEntry
 
             while (entry != null) {
+
                 if (!entry.isDirectory) {
+
                     totalCount++
 
                     val name = entry.name.replace('\\', '/')
                     val safeName = name.removePrefix("/")
+
                     val extension = name.substringAfterLast(
-                        ".", ""
+                        ".",
+                        ""
                     ).lowercase()
 
                     val outputFile = File(root, safeName)
@@ -344,7 +473,8 @@ suspend fun extractArchive(
                     val safePath =
                         outputFile.canonicalPath.startsWith(
                             root.canonicalPath + File.separator
-                        ) && !safeName.split("/").contains("..")
+                        ) &&
+                        !safeName.split("/").contains("..")
 
                     if (
                         safePath &&
@@ -354,15 +484,19 @@ suspend fun extractArchive(
                             extension == "rpymc"
                         )
                     ) {
+
                         outputFile.parentFile?.mkdirs()
 
                         var written = 0L
 
                         outputFile.outputStream().use { output ->
+
                             val buffer = ByteArray(8192)
 
                             while (true) {
+
                                 val count = zip.read(buffer)
+
                                 if (count == -1) break
 
                                 written += count
@@ -377,17 +511,24 @@ suspend fun extractArchive(
                                     )
                                 }
 
-                                output.write(buffer, 0, count)
+                                output.write(
+                                    buffer,
+                                    0,
+                                    count
+                                )
                             }
                         }
 
                         when (extension) {
+
                             "rpyc", "rpymc" -> {
                                 rpycCount++
                                 rpycFiles.add(outputFile)
                             }
 
-                            else -> textFiles.add(outputFile)
+                            else -> {
+                                textFiles.add(outputFile)
+                            }
                         }
                     }
                 }
