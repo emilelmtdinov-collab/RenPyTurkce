@@ -1,3 +1,4 @@
+
 package com.renpy.turkce
 
 import com.google.mlkit.common.model.DownloadConditions
@@ -165,12 +166,13 @@ class OfflineRenPyTranslator {
         return translator!!
     }
 
+    // Düzəldilmiş ML Kit model yükləmə funksiyası
     suspend fun downloadModel(): Boolean {
         return withContext(Dispatchers.IO) {
             val conditions = DownloadConditions.Builder().build()
 
             createTranslator()
-                .downloadModel(conditions)
+                .downloadModelIfNeeded(conditions)
                 .await()
 
             true
@@ -183,7 +185,6 @@ class OfflineRenPyTranslator {
             return text
         }
 
-        // Əvvəlcə tam cümlə üçün manual tərcüməni yoxla.
         findManualTranslation(text)?.let {
             return it
         }
@@ -195,7 +196,6 @@ class OfflineRenPyTranslator {
 
         while (matcher.find()) {
 
-            // Placeholder-dən əvvəlki adi mətni tərcümə et.
             val normalText = text.substring(
                 lastPosition,
                 matcher.start()
@@ -203,13 +203,12 @@ class OfflineRenPyTranslator {
 
             result.append(translatePlainText(normalText))
 
-            // Placeholder olduğu kimi saxlanılır.
+            // Placeholder dəyişdirilmir.
             result.append(matcher.group())
 
             lastPosition = matcher.end()
         }
 
-        // Sonuncu hissəni tərcümə et.
         val remainingText = text.substring(lastPosition)
 
         result.append(translatePlainText(remainingText))
@@ -243,7 +242,6 @@ class OfflineRenPyTranslator {
             return text
         }
 
-        // Hissə üçün manual tərcüməni yoxla.
         val manual = findManualTranslation(core)
 
         val translated = manual ?: createTranslator()
@@ -274,7 +272,6 @@ class OfflineRenPyTranslator {
 
             val total = translations.length()
 
-            // Əvvəlki nəticələri oxu.
             val previousTranslations = HashMap<String, JSONObject>()
 
             if (outputFile.exists()) {
@@ -324,6 +321,7 @@ class OfflineRenPyTranslator {
                 if (original.isBlank()) {
                     item.put("translated", "")
                     completed++
+
                     saveJson(root, outputFile)
 
                     withContext(Dispatchers.Main) {
@@ -335,7 +333,6 @@ class OfflineRenPyTranslator {
 
                 try {
 
-                    // Manual tərcümə varsa, köhnə nəticədən üstün tutulur.
                     val manual = findManualTranslation(original)
 
                     val previousItem = previousTranslations[id]
@@ -352,18 +349,14 @@ class OfflineRenPyTranslator {
 
                     val translated = when {
 
-                        manual != null -> {
-                            manual
-                        }
+                        manual != null -> manual
 
                         previousOriginal == original &&
                                 previousTranslated.isNotBlank() -> {
                             previousTranslated
                         }
 
-                        else -> {
-                            translateText(original)
-                        }
+                        else -> translateText(original)
                     }
 
                     item.put("translated", translated)
@@ -382,7 +375,6 @@ class OfflineRenPyTranslator {
 
                 completed++
 
-                // Hər mətnin nəticəsini dərhal saxla.
                 saveJson(root, outputFile)
 
                 withContext(Dispatchers.Main) {
