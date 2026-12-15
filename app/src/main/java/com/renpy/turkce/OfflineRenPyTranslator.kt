@@ -29,6 +29,11 @@ class OfflineRenPyTranslator {
     private val translator: Translator =
         Translation.getClient(options)
 
+    // Ren'Py dəyişənləri və format kodları qorunur.
+    private val placeholderRegex = Regex(
+        """(\[[^\]\r\n]*\]|\{[^{}\r\n]*\}|%\([^)]+\)[a-zA-Z]|%[sdif]|%%)"""
+    )
+
     suspend fun downloadModel() {
         withContext(Dispatchers.IO) {
             val conditions = DownloadConditions.Builder()
@@ -38,71 +43,73 @@ class OfflineRenPyTranslator {
         }
     }
 
-    // Ren'Py və Python format dəyişənləri
-    private val placeholderRegex = Regex(
-        """(\[[^\]\r\n]*\]|\{[^{}\r\n]*\}|%\([^)]+\)[a-zA-Z]|%[sdif]|%%)"""
-    )
-
-    private fun protectPlaceholders(
-        text: String
-    ): Pair<String, List<String>> {
-
-        val placeholders = mutableListOf<String>()
-
-        val protectedText = placeholderRegex.replace(text) { match ->
-
-            val token = "ZXQPH${placeholders.size}QXZ"
-
-            placeholders.add(match.value)
-
-            token
-        }
-
-        return Pair(protectedText, placeholders)
-    }
-
-    private fun restorePlaceholders(
-        text: String,
-        placeholders: List<String>
-    ): String {
-
-        var result = text
-
-        placeholders.forEachIndexed { index, original ->
-
-            val token = "ZXQPH${index}QXZ"
-
-            if (!result.contains(token)) {
-                throw IllegalStateException(
-                    "Placeholder qorunmadı: $original"
-                )
-            }
-
-            result = result.replace(token, original)
-        }
-
-        return result
-    }
-
-    suspend fun translateText(
-        original: String
-    ): String {
+    /**
+     * Placeholder-ləri tərcümədən ayırır.
+     * Yalnız adi mətn hissələrini ML Kit-ə göndərir.
+     */
+    suspend fun translateText(original: String): String {
 
         if (original.isBlank()) return original
 
-        val (protectedText, placeholders) =
-            protectPlaceholders(original)
+        val matches = placeholderRegex.findAll(original).toList()
 
-        if (protectedText.isBlank()) return original
-
-        val translated = withContext(Dispatchers.IO) {
-            translator.translate(protectedText).await()
+        // Heç bir adi mətn yoxdursa, olduğu kimi saxla.
+        if (matches.isEmpty()) {
+            return translatePlainText(original)
         }
 
-        return restorePlaceholders(
-            translated,
-            placeholders
-        )
+        val result = StringBuilder()
+        var lastIndex = 0
+
+        for (match in matches) {
+
+            // Placeholder-dən əvvəlki adi mətn.
+            if (match.range.first > lastIndex) {
+
+                val plainText = original.substring(
+                    lastIndex,
+                    match.range.first
+                )
+
+                result.append(
+                    if (plainText.isBlank()) {
+                        plainText
+                    } else {
+                        translatePlainText(plainText)
+                    }
+                )
+            }
+
+            // Placeholder dəyişdirilmədən saxlanılır.
+            result.append(match.value)
+
+            lastIndex = match.range.last + 1
+        }
+
+        // Son placeholder-dən sonrakı mətn.
+        if (lastIndex < original.length) {
+
+            val remaining = original.substring(lastIndex)
+
+            result.append(
+                if (remaining.isBlank()) {
+                    remaining
+                } else {
+                    translatePlainText(remaining)
+                }
+            )
+        }
+
+        return result.toString()
+    }
+
+    private suspend fun translatePlainText(text: String): String {
+
+        if (text.isBlank()) return text
+
+        return withContext(Dispatchers.IO) {
+            translator.translate(text).await()
+        }
     }
 
     suspend fun translateJson(
@@ -142,6 +149,7 @@ class OfflineRenPyTranslator {
                 val original = item.optString("original", "")
 
                 if (original.isBlank()) {
+
                     completed++
 
                     withContext(Dispatchers.Main) {
@@ -151,7 +159,7 @@ class OfflineRenPyTranslator {
                     continue
                 }
 
-                // Əvvəlki tərcüməni yoxla.
+                // Əvvəlki uğurlu tərcüməni təkrar istifadə et.
                 val previousItem =
                     previousTranslations.optJSONObject(id)
 
@@ -185,8 +193,6 @@ class OfflineRenPyTranslator {
                     item.put("translated", translated)
                     item.remove("error")
 
-                    saveJson(root, outputFile)
-
                 } catch (e: Exception) {
 
                     Log.e(
@@ -195,6 +201,7 @@ class OfflineRenPyTranslator {
                         e
                     )
 
+                    // Xəta olsa, orijinal mətni saxla.
                     item.put("translated", original)
 
                     item.put(
@@ -204,6 +211,9 @@ class OfflineRenPyTranslator {
                 }
 
                 completed++
+
+                // Hər elementdən sonra nəticəni yadda saxla.
+                saveJson(root, outputFile)
 
                 withContext(Dispatchers.Main) {
                     onProgress(completed, total)
@@ -253,6 +263,12 @@ class OfflineRenPyTranslator {
             result
 
         } catch (e: Exception) {
+            Log.e(
+                "RenPyTranslator",
+                "Əvvəlki JSON oxunmadı",
+                e
+            )
+
             JSONObject()
         }
     }
