@@ -17,9 +17,15 @@ data class HybridTranslationResult(
     val outputPath: String
 )
 
-class HybridRenPyTranslator {
+class HybridRenPyTranslator(
+    private val batchSize: Int = 5
+) {
 
-    private val batchSize = 5
+    init {
+        require(batchSize in listOf(5, 10, 15, 25)) {
+            "Sorğu ölçüsü 5, 10, 15 və ya 25 olmalıdır."
+        }
+    }
 
     private val placeholderRegex = Regex(
         """(\[[^\]\r\n]*\]|\{[^{}\r\n]*\}|%\([^)]+\)[a-zA-Z]|%[sdif]|%%)"""
@@ -46,6 +52,7 @@ class HybridRenPyTranslator {
         original: String,
         translated: String
     ): Boolean {
+
         if (translated.isBlank()) return false
 
         if (placeholders(original) != placeholders(translated)) {
@@ -59,6 +66,7 @@ class HybridRenPyTranslator {
         root: JSONObject,
         outputFile: File
     ) {
+
         outputFile.parentFile?.mkdirs()
 
         val tempFile = File(
@@ -90,6 +98,7 @@ class HybridRenPyTranslator {
         if (!outputFile.exists()) return result
 
         try {
+
             val root = JSONObject(
                 outputFile.readText(Charsets.UTF_8)
             )
@@ -98,6 +107,7 @@ class HybridRenPyTranslator {
                 ?: return result
 
             for (i in 0 until array.length()) {
+
                 val item = array.optJSONObject(i)
                     ?: continue
 
@@ -183,9 +193,11 @@ class HybridRenPyTranslator {
         if (apiKey.isBlank() || items.isEmpty()) return
 
         try {
+
             val reviewRequest = JSONArray()
 
             for (item in items) {
+
                 val translated = item.optString(
                     "translated",
                     ""
@@ -195,19 +207,24 @@ class HybridRenPyTranslator {
 
                 reviewRequest.put(
                     JSONObject().apply {
+
                         put("id", item.opt("id"))
+
                         put(
                             "speaker",
                             item.optString("speaker", "")
                         )
+
                         put(
                             "type",
                             item.optString("type", "")
                         )
+
                         put(
                             "original",
                             item.optString("original", "")
                         )
+
                         put("translated", translated)
                     }
                 )
@@ -228,7 +245,11 @@ class HybridRenPyTranslator {
                     ?: continue
 
                 val id = result.optString("id", "")
-                val text = result.optString("translated", "")
+
+                val text = result.optString(
+                    "translated",
+                    ""
+                )
 
                 if (id.isNotBlank() && text.isNotBlank()) {
                     corrected[id] = text
@@ -238,6 +259,7 @@ class HybridRenPyTranslator {
             for (item in items) {
 
                 val id = item.optString("id", "")
+
                 val correctedText = corrected[id]
                     ?: continue
 
@@ -246,13 +268,13 @@ class HybridRenPyTranslator {
                     ""
                 )
 
-                // Placeholder və format yoxlaması
                 if (
                     isValidTranslation(
                         original,
                         correctedText
                     )
                 ) {
+
                     item.put(
                         "translated",
                         correctedText
@@ -261,9 +283,11 @@ class HybridRenPyTranslator {
             }
 
         } catch (e: CancellationException) {
+
             throw e
 
         } catch (_: Exception) {
+
             // Yoxlama uğursuz olsa ilkin tərcümə saxlanılır.
         }
     }
@@ -299,6 +323,7 @@ class HybridRenPyTranslator {
 
             val pending = mutableListOf<JSONObject>()
 
+            // Əvvəlki tərcümələri yoxla
             for (i in 0 until total) {
 
                 val item = items.optJSONObject(i)
@@ -315,13 +340,16 @@ class HybridRenPyTranslator {
                     oldTranslation != null &&
                     isValidTranslation(original, oldTranslation)
                 ) {
+
                     item.put("translated", oldTranslation)
                     item.remove("error")
+
                     completed++
 
                 } else if (original.isBlank()) {
 
                     item.put("translated", "")
+
                     completed++
 
                 } else {
@@ -339,6 +367,7 @@ class HybridRenPyTranslator {
 
             var position = 0
 
+            // Seçilmiş batchSize qədər mətn göndər
             while (position < pending.size) {
 
                 val end = minOf(
@@ -363,33 +392,46 @@ class HybridRenPyTranslator {
                     )
 
                     val before = if (originalIndex > 0) {
+
                         items.optJSONObject(originalIndex - 1)
                             ?.optString("original", "") ?: ""
-                    } else ""
+
+                    } else {
+                        ""
+                    }
 
                     val after = if (
                         originalIndex >= 0 &&
                         originalIndex + 1 < items.length()
                     ) {
+
                         items.optJSONObject(originalIndex + 1)
                             ?.optString("original", "") ?: ""
-                    } else ""
+
+                    } else {
+                        ""
+                    }
 
                     requestArray.put(
                         JSONObject().apply {
+
                             put("id", item.opt("id"))
+
                             put(
                                 "original",
                                 item.optString("original")
                             )
+
                             put(
                                 "speaker",
                                 item.optString("speaker", "")
                             )
+
                             put(
                                 "type",
                                 item.optString("type", "dialogue")
                             )
+
                             put("context_before", before)
                             put("context_after", after)
                         }
@@ -398,9 +440,11 @@ class HybridRenPyTranslator {
 
                 val aiResults = HashMap<String, String>()
 
+                // Gemini AI tərcüməsi
                 if (pythonReady) {
 
                     try {
+
                         val response = callGemini(
                             apiKey,
                             requestArray
@@ -416,6 +460,7 @@ class HybridRenPyTranslator {
                                 ?: continue
 
                             val id = resultItem.optString("id", "")
+
                             val translated = resultItem.optString(
                                 "translated",
                                 ""
@@ -427,9 +472,11 @@ class HybridRenPyTranslator {
                         }
 
                     } catch (e: CancellationException) {
+
                         throw e
 
                     } catch (_: Exception) {
+
                         aiResults.clear()
                     }
                 }
@@ -438,17 +485,23 @@ class HybridRenPyTranslator {
                 for (item in batchItems) {
 
                     val id = item.optString("id", "")
-                    val original = item.optString("original", "")
+
+                    val original = item.optString(
+                        "original",
+                        ""
+                    )
 
                     val aiText = aiResults[id]
 
                     try {
+
                         val translated: String
 
                         if (
                             aiText != null &&
                             isValidTranslation(original, aiText)
                         ) {
+
                             translated = aiText
                             aiCount++
 
@@ -457,8 +510,12 @@ class HybridRenPyTranslator {
                             translated = offlineTranslate(original)
 
                             if (
-                                !isValidTranslation(original, translated)
+                                !isValidTranslation(
+                                    original,
+                                    translated
+                                )
                             ) {
+
                                 throw Exception(
                                     "Offline tərcümə placeholder yoxlamasından keçmədi."
                                 )
@@ -471,6 +528,7 @@ class HybridRenPyTranslator {
                         item.remove("error")
 
                     } catch (e: CancellationException) {
+
                         throw e
 
                     } catch (e: Exception) {
@@ -496,7 +554,10 @@ class HybridRenPyTranslator {
                 if (pythonReady) {
 
                     val successfulItems = batchItems.filter {
-                        it.optString("translated", "").isNotBlank()
+                        it.optString(
+                            "translated",
+                            ""
+                        ).isNotBlank()
                     }
 
                     reviewTranslations(
@@ -504,7 +565,6 @@ class HybridRenPyTranslator {
                         successfulItems
                     )
 
-                    // Düzəldilmiş nəticələri yadda saxla
                     saveJson(root, outputFile)
                 }
 
@@ -543,6 +603,7 @@ class HybridRenPyTranslator {
     }
 
     fun close() {
+
         try {
             offlineTranslator?.close()
         } catch (_: Exception) {
