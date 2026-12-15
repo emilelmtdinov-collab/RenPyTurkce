@@ -7,13 +7,10 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -69,11 +66,7 @@ fun RenPyApp() {
         mutableStateOf<List<File>>(emptyList())
     }
 
-    var selectedFile by remember {
-        mutableStateOf<File?>(null)
-    }
-
-    var fileContent by remember {
+    var apiKey by remember {
         mutableStateOf("")
     }
 
@@ -85,20 +78,16 @@ fun RenPyApp() {
         mutableStateOf(false)
     }
 
-    var analysisInfo by remember {
+    var info by remember {
         mutableStateOf("")
     }
 
-    var decompileInfo by remember {
+    var fileContent by remember {
         mutableStateOf("")
     }
 
-    var jsonInfo by remember {
-        mutableStateOf("")
-    }
-
-    var translationInfo by remember {
-        mutableStateOf("")
+    var showFileContent by remember {
+        mutableStateOf(false)
     }
 
     var translationCompleted by remember {
@@ -109,12 +98,6 @@ fun RenPyApp() {
         mutableIntStateOf(0)
     }
 
-    var showFileContent by remember {
-        mutableStateOf(false)
-    }
-
-    // ZIP / APK SEÇİMİ
-
     val archivePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -122,18 +105,10 @@ fun RenPyApp() {
         if (uri != null) {
 
             loading = true
+            info = ""
             extractedFiles = emptyList()
             rpycFiles = emptyList()
-            selectedFile = null
-            fileContent = ""
             showFileContent = false
-
-            analysisInfo = ""
-            decompileInfo = ""
-            jsonInfo = ""
-            translationInfo = ""
-            translationCompleted = 0
-            translationTotal = 0
 
             scope.launch {
                 try {
@@ -143,10 +118,26 @@ fun RenPyApp() {
                     extractedFiles = result.textFiles
                     rpycFiles = result.rpycFiles
 
-                    analysisInfo = """
-                        ANALİZ TAMAMLANDI
+                    // Yeni oyun seçildikdə köhnə nəticələri sil.
+                    File(
+                        context.cacheDir,
+                        "translation.json"
+                    ).delete()
 
-                        Ümumi fayl sayı: ${result.totalCount}
+                    File(
+                        context.cacheDir,
+                        "translation_translated.json"
+                    ).delete()
+
+                    File(
+                        context.cacheDir,
+                        "translation_hybrid_translated.json"
+                    ).delete()
+
+                    info = """
+                        ARXİV AÇILDI
+
+                        Ümumi fayllar: ${result.totalCount}
                         Mətn faylları: ${result.textFiles.size}
                         RPYC faylları: ${result.rpycCount}
                         RPA arxivləri: ${result.rpaCount}
@@ -156,7 +147,7 @@ fun RenPyApp() {
 
                 } catch (e: Exception) {
 
-                    status = "Xəta: ${e.message}"
+                    status = "Arxiv xətası: ${e.message}"
 
                 } finally {
                     loading = false
@@ -164,8 +155,6 @@ fun RenPyApp() {
             }
         }
     }
-
-    // RPYC DEKOMPİLYASİYA
 
     fun startDecompilation() {
 
@@ -175,12 +164,8 @@ fun RenPyApp() {
         }
 
         loading = true
-        decompileInfo = ""
-        jsonInfo = ""
-        translationInfo = ""
 
         scope.launch {
-
             try {
 
                 val result = withContext(Dispatchers.IO) {
@@ -201,13 +186,11 @@ fun RenPyApp() {
                     val python = Python.getInstance()
                     val module = python.getModule("renpy_tools_py")
 
-                    val pythonResult = module.callAttr(
+                    val response = module.callAttr(
                         "decompile_folder",
                         input.absolutePath,
                         output.absolutePath
                     ).toString()
-
-                    Log.d("RENpy_DEBUG", pythonResult)
 
                     val generated = output.walkTopDown()
                         .filter {
@@ -216,7 +199,7 @@ fun RenPyApp() {
                         }
                         .toList()
 
-                    Pair(pythonResult, generated)
+                    Pair(response, generated)
                 }
 
                 extractedFiles = (
@@ -225,8 +208,8 @@ fun RenPyApp() {
                     it.absolutePath
                 }
 
-                decompileInfo = """
-                    DEKOMPİLYASİYA NƏTİCƏSİ
+                info = """
+                    DEKOMPİLYASİYA TAMAMLANDI
 
                     ${result.first}
 
@@ -237,7 +220,7 @@ fun RenPyApp() {
 
             } catch (e: Exception) {
 
-                decompileInfo = Log.getStackTraceString(e)
+                info = Log.getStackTraceString(e)
                 status = "Dekom­pilyasiya xətası: ${e.message}"
 
             } finally {
@@ -246,8 +229,6 @@ fun RenPyApp() {
         }
     }
 
-    // RPY → JSON ANALİZ
-
     fun startTextAnalysis() {
 
         val inputFolder = File(
@@ -255,24 +236,20 @@ fun RenPyApp() {
             "renpy_decompiled"
         )
 
-        val rpyFiles = inputFolder.walkTopDown()
-            .filter {
+        if (
+            !inputFolder.exists() ||
+            inputFolder.walkTopDown().none {
                 it.isFile &&
                 it.extension.equals("rpy", true)
             }
-            .toList()
-
-        if (rpyFiles.isEmpty()) {
+        ) {
             status = "Əvvəl RPYC dekompilyasiyasını et."
             return
         }
 
         loading = true
-        jsonInfo = ""
-        translationInfo = ""
 
         scope.launch {
-
             try {
 
                 val result = withContext(Dispatchers.IO) {
@@ -291,37 +268,33 @@ fun RenPyApp() {
                         output.absolutePath
                     )
 
-                    val filesValue = response.callAttr(
+                    val files = response.callAttr(
                         "get",
                         "files_analyzed"
-                    )
+                    ).toString()
 
-                    val textsValue = response.callAttr(
+                    val texts = response.callAttr(
                         "get",
                         "total_texts"
-                    )
-
-                    val files = filesValue?.toString() ?: "0"
-                    val texts = textsValue?.toString() ?: "0"
+                    ).toString()
 
                     Triple(files, texts, output)
                 }
 
-                jsonInfo = """
+                info = """
                     JSON ANALİZİ TAMAMLANDI
 
-                    Analiz edilən RPY faylları: ${result.first}
+                    RPY faylları: ${result.first}
                     Tapılan mətnlər: ${result.second}
 
-                    JSON faylı:
                     ${result.third.absolutePath}
                 """.trimIndent()
 
-                status = "Mətnlər JSON formatında çıxarıldı."
+                status = "Mətnlər JSON formatına çıxarıldı."
 
             } catch (e: Exception) {
 
-                jsonInfo = Log.getStackTraceString(e)
+                info = Log.getStackTraceString(e)
                 status = "JSON xətası: ${e.message}"
 
             } finally {
@@ -329,8 +302,6 @@ fun RenPyApp() {
             }
         }
     }
-
-    // OFFLINE TÜRK DİLİNƏ TƏRCÜMƏ
 
     fun startOfflineTranslation() {
 
@@ -345,7 +316,6 @@ fun RenPyApp() {
         }
 
         loading = true
-        translationInfo = ""
         translationCompleted = 0
         translationTotal = 0
 
@@ -355,15 +325,11 @@ fun RenPyApp() {
 
             try {
 
-                status = "Tərcümə sistemi başladılır..."
-
                 translator = OfflineRenPyTranslator()
 
-                status = "Tərcümə modeli yoxlanılır..."
+                status = "Offline model yoxlanılır..."
 
                 translator.downloadModel()
-
-                status = "Türk dilinə tərcümə başlayır..."
 
                 val output = File(
                     context.cacheDir,
@@ -371,6 +337,75 @@ fun RenPyApp() {
                 )
 
                 val result = translator.translateJson(
+                    input,
+                    output
+                ) { completed, total ->
+
+                    translationCompleted = completed
+                    translationTotal = total
+                }
+
+                info = """
+                    OFFLINE TƏRCÜMƏ TAMAMLANDI
+
+                    Nəticə: ${result.completed} / ${result.total}
+
+                    ${result.outputPath}
+                """.trimIndent()
+
+                status = "Offline tərcümə tamamlandı."
+
+            } catch (e: Exception) {
+
+                info = Log.getStackTraceString(e)
+                status = "Offline tərcümə xətası: ${e.message}"
+
+            } finally {
+
+                translator?.close()
+                loading = false
+            }
+        }
+    }
+
+    fun startHybridTranslation() {
+
+        val input = File(
+            context.cacheDir,
+            "translation.json"
+        )
+
+        if (!input.exists()) {
+            status = "Əvvəl JSON analizi apar."
+            return
+        }
+
+        if (apiKey.isBlank()) {
+            status = "Gemini API açarını daxil et."
+            return
+        }
+
+        loading = true
+        translationCompleted = 0
+        translationTotal = 0
+
+        scope.launch {
+
+            var translator: HybridRenPyTranslator? = null
+
+            try {
+
+                translator = HybridRenPyTranslator()
+
+                status = "Hibrid tərcümə başladılır..."
+
+                val output = File(
+                    context.cacheDir,
+                    "translation_hybrid_translated.json"
+                )
+
+                val result = translator.translateJson(
+                    apiKey = apiKey.trim(),
                     inputFile = input,
                     outputFile = output
                 ) { completed, total ->
@@ -379,84 +414,62 @@ fun RenPyApp() {
                     translationTotal = total
                 }
 
-                translationInfo = """
-                    OFFLINE TƏRCÜMƏ TAMAMLANDI
+                info = """
+                    HİBRİD TƏRCÜMƏ TAMAMLANDI
 
-                    Mənbə dili: İngilis dili
-                    Hədəf dili: Türk dili
+                    Ümumi mətn: ${result.total}
+                    Tamamlanan: ${result.completed}
 
-                    Tərcümə edilən mətnlər:
-                    ${result.completed} / ${result.total}
+                    Gemini AI: ${result.aiTranslated}
+                    Offline ML Kit: ${result.offlineTranslated}
+                    Xətalı: ${result.failed}
 
-                    Nəticə faylı:
+                    Nəticə:
                     ${result.outputPath}
                 """.trimIndent()
 
-                status = "Türk dilinə offline tərcümə tamamlandı."
+                status = "Hibrid tərcümə prosesi bitdi."
 
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
 
-                translationInfo = """
-                    TƏRCÜMƏ XƏTASI
-
-                    Xəta növü:
-                    ${e.javaClass.name}
-
-                    Səbəb:
-                    ${e.message}
-
-                    Ətraflı:
-                    ${Log.getStackTraceString(e)}
-                """.trimIndent()
-
-                status = "Offline tərcümə xətası."
-
-                Log.e(
-                    "RENpy_OFFLINE",
-                    "Offline tərcümə xətası",
-                    e
-                )
+                info = Log.getStackTraceString(e)
+                status = "Hibrid tərcümə xətası: ${e.message}"
 
             } finally {
 
-                try {
-                    translator?.close()
-                } catch (e: Exception) {
-                    Log.e(
-                        "RENpy_OFFLINE",
-                        "Translator bağlanmadı",
-                        e
-                    )
-                }
-
+                translator?.close()
                 loading = false
             }
         }
     }
 
-    // FAYL OXUMA
+    fun openTranslatedFile(fileName: String) {
 
-    fun openFile(file: File) {
+        val file = File(
+            context.cacheDir,
+            fileName
+        )
 
-        selectedFile = file
-        showFileContent = true
-        fileContent = "Mətn yüklənir..."
+        if (!file.exists()) {
+            status = "Nəticə faylı tapılmadı."
+            return
+        }
+
         loading = true
 
         scope.launch {
-
             try {
 
                 fileContent = withContext(Dispatchers.IO) {
                     file.readText(Charsets.UTF_8)
                 }
 
-                status = "Fayl oxundu: ${file.name}"
+                showFileContent = true
+                status = "Nəticə faylı açıldı."
 
             } catch (e: Exception) {
 
-                fileContent = "Oxuma xətası: ${e.message}"
-                status = "Fayl oxuna bilmədi."
+                status = "Fayl oxunmadı: ${e.message}"
 
             } finally {
                 loading = false
@@ -466,11 +479,8 @@ fun RenPyApp() {
 
     BackHandler(enabled = showFileContent) {
         showFileContent = false
-        selectedFile = null
         fileContent = ""
     }
-
-    // İNTERFEYS
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -484,296 +494,88 @@ fun RenPyApp() {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF10131C))
-                .padding(12.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp)
         ) {
 
             Text(
                 "RenPy Türkçe Pro",
-                fontSize = 25.sp,
-                color = Color.White
+                color = Color.White,
+                fontSize = 25.sp
             )
-
-            Spacer(Modifier.height(10.dp))
-
-            Button(
-                onClick = {
-                    archivePicker.launch(arrayOf("*/*"))
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !loading
-            ) {
-                Text("ZIP / APK FAYLI SEÇ")
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            Button(
-                onClick = {
-                    startDecompilation()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !loading && rpycFiles.isNotEmpty()
-            ) {
-                Text("RPYC FAYLLARINI AÇ (${rpycFiles.size})")
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            Button(
-                onClick = {
-                    startTextAnalysis()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !loading &&
-                    File(
-                        context.cacheDir,
-                        "renpy_decompiled"
-                    ).exists()
-            ) {
-                Text("MƏTNLƏRİ JSON-A ÇIXAR")
-            }
 
             Spacer(Modifier.height(12.dp))
 
-            HorizontalDivider(color = Color.DarkGray)
-
-            Text(
-                "OFFLINE TƏRCÜMƏ",
-                color = Color.White,
-                fontSize = 16.sp
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            Text(
-                "İngilis dilindən Türk dilinə. İlk istifadədə model üçün internet lazımdır.",
-                color = Color.LightGray,
-                fontSize = 12.sp
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            Button(
-                onClick = {
-                    startOfflineTranslation()
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !loading &&
-                    File(
-                        context.cacheDir,
-                        "translation.json"
-                    ).exists()
-            ) {
-                Text("OFFLINE TÜRK DİLİNƏ TƏRCÜMƏ ET")
-            }
-
-            // YENİ: TƏRCÜMƏNİ GÖSTƏR
-
-            Spacer(Modifier.height(6.dp))
-
-            Button(
-                onClick = {
-                    val translatedFile = File(
-                        context.cacheDir,
-                        "translation_translated.json"
-                    )
-
-                    if (translatedFile.exists()) {
-                        openFile(translatedFile)
-                    } else {
-                        status = "Tərcümə faylı tapılmadı."
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !loading && File(
-                    context.cacheDir,
-                    "translation_translated.json"
-                ).exists()
-            ) {
-                Text("TƏRCÜMƏNİ GÖSTƏR")
-            }
-
-            if (translationTotal > 0) {
-
-                Spacer(Modifier.height(6.dp))
-
-                Text(
-                    "Tərcümə: $translationCompleted / $translationTotal",
-                    color = Color(0xFF80CBC4),
-                    fontSize = 13.sp
-                )
-
-                LinearProgressIndicator(
-                    progress = {
-                        translationCompleted.toFloat() /
-                            translationTotal.toFloat()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                status,
-                color = Color(0xFF80CBC4),
-                fontSize = 13.sp
-            )
-
-            if (loading) {
-
-                Spacer(Modifier.height(6.dp))
-
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
             if (!showFileContent) {
 
-                Column(
-                    modifier = Modifier
-                        .weight(0.42f)
-                        .fillMaxWidth()
-                        .verticalScroll(
-                            rememberScrollState()
-                        )
-                ) {
-
-                    if (analysisInfo.isNotEmpty()) {
-                        Text(
-                            analysisInfo,
-                            color = Color.White,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    if (decompileInfo.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            decompileInfo,
-                            color = Color(0xFFFFD180),
-                            fontSize = 11.sp
-                        )
-                    }
-
-                    if (jsonInfo.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            jsonInfo,
-                            color = Color(0xFF80CBC4),
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    if (translationInfo.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            translationInfo,
-                            color = Color(0xFF80CBC4),
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    "TAPILAN MƏTN FAYLLARI (${extractedFiles.size})",
-                    color = Color.White,
-                    fontSize = 15.sp
-                )
-
-                Spacer(Modifier.height(5.dp))
-
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(0.58f)
-                        .fillMaxWidth()
-                ) {
-
-                    items(
-                        items = extractedFiles,
-                        key = { it.absolutePath }
-                    ) { file ->
-
-                        Card(
-                            onClick = {
-                                openFile(file)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = Color(0xFF202A3A)
-                            )
-                        ) {
-
-                            Column(
-                                modifier = Modifier.padding(12.dp)
-                            ) {
-
-                                Text(
-                                    file.name,
-                                    color = Color.White,
-                                    fontSize = 15.sp
-                                )
-
-                                Text(
-                                    file.parent ?: "",
-                                    color = Color.LightGray,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-            } else {
-
-                Row(
+                Button(
+                    onClick = {
+                        archivePicker.launch(arrayOf("*/*"))
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement =
-                        Arrangement.SpaceBetween
+                    enabled = !loading
                 ) {
-
-                    Text(
-                        "FAYL MƏZMUNU",
-                        color = Color.White,
-                        fontSize = 17.sp
-                    )
-
-                    Text(
-                        "GERİ",
-                        color = Color(0xFF80CBC4),
-                        modifier = Modifier.clickable {
-                            showFileContent = false
-                            selectedFile = null
-                            fileContent = ""
-                        }
-                    )
+                    Text("ZIP / APK FAYLI SEÇ")
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
+
+                Button(
+                    onClick = {
+                        startDecompilation()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !loading && rpycFiles.isNotEmpty()
+                ) {
+                    Text("RPYC FAYLLARINI AÇ (${rpycFiles.size})")
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                Button(
+                    onClick = {
+                        startTextAnalysis()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !loading &&
+                        File(
+                            context.cacheDir,
+                            "renpy_decompiled"
+                        ).exists()
+                ) {
+                    Text("MƏTNLƏRİ JSON-A ÇIXAR")
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                HorizontalDivider(color = Color.DarkGray)
+
+                Spacer(Modifier.height(10.dp))
 
                 Text(
-                    selectedFile?.absolutePath ?: "",
-                    color = Color.LightGray,
-                    fontSize = 10.sp
+                    "GEMINI AI + OFFLINE",
+                    color = Color(0xFF80CBC4),
+                    fontSize = 17.sp
                 )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
 
                 OutlinedTextField(
-                    value = fileContent,
-                    onValueChange = {},
-                    readOnly = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    placeholder = {
-                        Text("Mətn burada görünəcək...")
+                    value = apiKey,
+                    onValueChange = {
+                        apiKey = it
                     },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = {
+                        Text("Gemini API açarı")
+                    },
+                    placeholder = {
+                        Text("API açarını daxil et")
+                    },
+                    visualTransformation =
+                        PasswordVisualTransformation(),
+                    singleLine = true,
+                    enabled = !loading,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White,
@@ -781,12 +583,194 @@ fun RenPyApp() {
                         unfocusedBorderColor = Color.Gray
                     )
                 )
+
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    "Açar bu ekranda saxlanılır; tətbiq bağlandıqda yadda qalmır. Onu heç kimlə paylaşma.",
+                    color = Color.LightGray,
+                    fontSize = 11.sp
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                Button(
+                    onClick = {
+                        startHybridTranslation()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !loading &&
+                        File(
+                            context.cacheDir,
+                            "translation.json"
+                        ).exists()
+                ) {
+                    Text("HİBRİD AI TƏRCÜMƏSİ")
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                HorizontalDivider(color = Color.DarkGray)
+
+                Spacer(Modifier.height(8.dp))
+
+                Text(
+                    "OFFLINE ML KIT",
+                    color = Color.White,
+                    fontSize = 16.sp
+                )
+
+                Text(
+                    "İlk istifadədə tərcümə modeli üçün internet lazımdır.",
+                    color = Color.LightGray,
+                    fontSize = 11.sp
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Button(
+                    onClick = {
+                        startOfflineTranslation()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !loading &&
+                        File(
+                            context.cacheDir,
+                            "translation.json"
+                        ).exists()
+                ) {
+                    Text("YALNIZ OFFLINE TƏRCÜMƏ")
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Button(
+                    onClick = {
+                        openTranslatedFile(
+                            "translation_hybrid_translated.json"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !loading
+                ) {
+                    Text("HİBRİD NƏTİCƏNİ GÖSTƏR")
+                }
+
+                Button(
+                    onClick = {
+                        openTranslatedFile(
+                            "translation_translated.json"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !loading
+                ) {
+                    Text("OFFLINE NƏTİCƏNİ GÖSTƏR")
+                }
+
+                if (translationTotal > 0) {
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text(
+                        "Tərcümə: $translationCompleted / $translationTotal",
+                        color = Color(0xFF80CBC4)
+                    )
+
+                    LinearProgressIndicator(
+                        progress = {
+                            if (translationTotal == 0) 0f
+                            else translationCompleted.toFloat() /
+                                translationTotal.toFloat()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    status,
+                    color = Color(0xFF80CBC4),
+                    fontSize = 13.sp
+                )
+
+                if (loading) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (info.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        info,
+                        color = Color.White,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    "TAPILAN MƏTN FAYLLARI (${extractedFiles.size})",
+                    color = Color.White,
+                    fontSize = 15.sp
+                )
+
+                extractedFiles.forEach { file ->
+
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    fileContent = withContext(Dispatchers.IO) {
+                                        file.readText(Charsets.UTF_8)
+                                    }
+                                    showFileContent = true
+                                } catch (e: Exception) {
+                                    status = "Fayl xətası: ${e.message}"
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            file.name,
+                            color = Color.LightGray
+                        )
+                    }
+                }
+
+            } else {
+
+                Text(
+                    "FAYL MƏZMUNU",
+                    color = Color.White,
+                    fontSize = 18.sp
+                )
+
+                TextButton(
+                    onClick = {
+                        showFileContent = false
+                    }
+                ) {
+                    Text("GERİ")
+                }
+
+                OutlinedTextField(
+                    value = fileContent,
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(500.dp)
+                )
             }
         }
     }
 }
-
-// ZIP / APK ÇIXARMA
 
 suspend fun extractArchive(
     context: android.content.Context,
@@ -813,7 +797,9 @@ suspend fun extractArchive(
         "rpy",
         "txt",
         "json",
-        "xml"
+        "xml",
+        "rpyc",
+        "rpymc"
     )
 
     context.contentResolver.openInputStream(uri)?.use { input ->
@@ -836,22 +822,23 @@ suspend fun extractArchive(
                         ""
                     ).lowercase()
 
-                    val outputFile = File(root, safeName)
+                    if (extension == "rpa") {
+                        rpaCount++
+                    }
 
-                    val safePath =
-                        outputFile.canonicalPath.startsWith(
-                            root.canonicalPath + File.separator
-                        ) &&
-                        !safeName.split("/").contains("..")
+                    if (extension in allowedExtensions) {
 
-                    if (
-                        safePath &&
-                        (
-                            extension in allowedExtensions ||
-                            extension == "rpyc" ||
-                            extension == "rpymc"
-                        )
-                    ) {
+                        val outputFile = File(root, safeName)
+
+                        val safePath =
+                            outputFile.canonicalPath.startsWith(
+                                root.canonicalPath + File.separator
+                            ) &&
+                            !safeName.split("/").contains("..")
+
+                        if (!safePath) {
+                            throw Exception("Təhlükəli arxiv fayl yolu.")
+                        }
 
                         outputFile.parentFile?.mkdirs()
 
@@ -875,15 +862,11 @@ suspend fun extractArchive(
                                     totalBytes > 200L * 1024 * 1024
                                 ) {
                                     throw Exception(
-                                        "Arxiv təhlükəsizlik limitini aşdı."
+                                        "Arxiv ölçü limiti aşıldı."
                                     )
                                 }
 
-                                output.write(
-                                    buffer,
-                                    0,
-                                    count
-                                )
+                                output.write(buffer, 0, count)
                             }
                         }
 
@@ -892,10 +875,6 @@ suspend fun extractArchive(
                             "rpyc", "rpymc" -> {
                                 rpycCount++
                                 rpycFiles.add(outputFile)
-                            }
-
-                            "rpa" -> {
-                                rpaCount++
                             }
 
                             else -> {
