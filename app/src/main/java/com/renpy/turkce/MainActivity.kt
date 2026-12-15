@@ -8,13 +8,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -100,8 +101,8 @@ fun RenPyApp() {
             loading = true
             extractedFiles = emptyList()
             rpycFiles = emptyList()
-            fileContent = ""
             selectedFile = null
+            fileContent = ""
             showFileContent = false
             analysisInfo = ""
             decompileInfo = ""
@@ -211,6 +212,35 @@ fun RenPyApp() {
         }
     }
 
+    fun openFile(file: File) {
+        selectedFile = file
+        showFileContent = true
+        fileContent = "Mətn yüklənir..."
+        loading = true
+
+        scope.launch {
+            try {
+                fileContent = withContext(Dispatchers.IO) {
+                    file.readText(Charsets.UTF_8)
+                }
+
+                status = "Fayl oxundu: ${file.name}"
+
+            } catch (e: Exception) {
+                fileContent = "Oxuma xətası: ${e.message}"
+                status = "Fayl oxuna bilmədi."
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    BackHandler(enabled = showFileContent) {
+        showFileContent = false
+        selectedFile = null
+        fileContent = ""
+    }
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Color(0xFF448AFF),
@@ -222,8 +252,10 @@ fun RenPyApp() {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF10131C))
-                .padding(16.dp)
+                .padding(12.dp)
         ) {
+
+            // ÜST HİSSƏ
 
             Text(
                 "RenPy Türkçe Pro",
@@ -231,7 +263,7 @@ fun RenPyApp() {
                 color = Color.White
             )
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
             Button(
                 onClick = {
@@ -243,19 +275,19 @@ fun RenPyApp() {
                 Text("ZIP / APK FAYLI SEÇ")
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
 
             Button(
                 onClick = {
                     startDecompilation()
                 },
-                enabled = !loading && rpycFiles.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !loading && rpycFiles.isNotEmpty()
             ) {
                 Text("RPYC FAYLLARINI AÇ (${rpycFiles.size})")
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
 
             Text(
                 status,
@@ -263,40 +295,61 @@ fun RenPyApp() {
                 fontSize = 13.sp
             )
 
-            if (analysisInfo.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    analysisInfo,
-                    color = Color.White,
-                    fontSize = 13.sp
+            if (loading) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            if (decompileInfo.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    decompileInfo,
-                    color = Color(0xFFFFD180),
-                    fontSize = 11.sp
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
+            // MƏZMUN HİSSƏSİ
 
             if (!showFileContent) {
 
+                // ANALİZ MƏLUMATLARI SÜRÜŞDÜRÜLƏ BİLƏN HİSSƏ
+
+                Column(
+                    modifier = Modifier
+                        .weight(0.42f)
+                        .fillMaxWidth()
+                        .verticalScroll(
+                            rememberScrollState()
+                        )
+                ) {
+                    if (analysisInfo.isNotEmpty()) {
+                        Text(
+                            analysisInfo,
+                            color = Color.White,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    if (decompileInfo.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+
+                        Text(
+                            decompileInfo,
+                            color = Color(0xFFFFD180),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
                 Text(
                     "TAPILAN MƏTN FAYLLARI (${extractedFiles.size})",
-                    color = Color.White
+                    color = Color.White,
+                    fontSize = 15.sp
                 )
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(5.dp))
+
+                // AYRICA SÜRÜŞDÜRÜLƏN FAYL SİYAHISI
 
                 LazyColumn(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.58f)
                         .fillMaxWidth()
                 ) {
                     items(
@@ -306,43 +359,17 @@ fun RenPyApp() {
 
                         Card(
                             onClick = {
-                                selectedFile = file
-                                showFileContent = true
-                                fileContent = "Mətn yüklənir..."
-                                loading = true
-
-                                scope.launch {
-                                    try {
-                                        val content =
-                                            withContext(Dispatchers.IO) {
-                                                file.readText(
-                                                    Charsets.UTF_8
-                                                )
-                                            }
-
-                                        fileContent = content
-                                        status = "Fayl uğurla oxundu."
-
-                                    } catch (e: Exception) {
-                                        fileContent =
-                                            "Oxuma xətası: ${e.message}"
-
-                                        status = "Fayl oxuna bilmədi."
-
-                                    } finally {
-                                        loading = false
-                                    }
-                                }
+                                openFile(file)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = 3.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = Color(0xFF202A3A)
                             )
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp)
+                                modifier = Modifier.padding(12.dp)
                             ) {
                                 Text(
                                     file.name,
@@ -351,7 +378,7 @@ fun RenPyApp() {
                                 )
 
                                 Text(
-                                    file.absolutePath,
+                                    file.parent ?: "",
                                     color = Color.LightGray,
                                     fontSize = 10.sp
                                 )
@@ -362,14 +389,16 @@ fun RenPyApp() {
 
             } else {
 
+                // FAYL OXUMA EKRANI
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        selectedFile?.name ?: "Fayl",
+                        "FAYL MƏZMUNU",
                         color = Color.White,
-                        fontSize = 16.sp
+                        fontSize = 17.sp
                     )
 
                     Text(
@@ -410,11 +439,6 @@ fun RenPyApp() {
                         unfocusedBorderColor = Color.Gray
                     )
                 )
-            }
-
-            if (loading) {
-                Spacer(Modifier.height(8.dp))
-                CircularProgressIndicator()
             }
         }
     }
@@ -494,7 +518,6 @@ suspend fun extractArchive(
                             val buffer = ByteArray(8192)
 
                             while (true) {
-
                                 val count = zip.read(buffer)
 
                                 if (count == -1) break
@@ -520,7 +543,6 @@ suspend fun extractArchive(
                         }
 
                         when (extension) {
-
                             "rpyc", "rpymc" -> {
                                 rpycCount++
                                 rpycFiles.add(outputFile)
