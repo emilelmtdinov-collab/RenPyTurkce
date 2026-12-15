@@ -351,17 +351,19 @@ fun RenPyApp() {
 
         scope.launch {
 
-            val translator = OfflineRenPyTranslator()
+            var translator: OfflineRenPyTranslator? = null
 
             try {
 
+                status = "Tərcümə sistemi başladılır..."
+
+                translator = OfflineRenPyTranslator()
+
                 status = "Tərcümə modeli yoxlanılır..."
 
-                // İlk istifadədə model endirilir.
-                // Sonrakı istifadələrdə cihazdakı model işlədilir.
                 translator.downloadModel()
 
-                status = "Türk dilinə offline tərcümə başlayır..."
+                status = "Türk dilinə tərcümə başlayır..."
 
                 val output = File(
                     context.cacheDir,
@@ -392,17 +394,22 @@ fun RenPyApp() {
 
                 status = "Türk dilinə offline tərcümə tamamlandı."
 
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
 
                 translationInfo = """
                     TƏRCÜMƏ XƏTASI
 
+                    Xəta növü:
+                    ${e.javaClass.name}
+
+                    Səbəb:
                     ${e.message}
 
-                    Əvvəlki tərcümələr saxlanılmış ola bilər.
+                    Ətraflı:
+                    ${Log.getStackTraceString(e)}
                 """.trimIndent()
 
-                status = "Offline tərcümə xətası: ${e.message}"
+                status = "Offline tərcümə xətası."
 
                 Log.e(
                     "RENpy_OFFLINE",
@@ -412,7 +419,16 @@ fun RenPyApp() {
 
             } finally {
 
-                translator.close()
+                try {
+                    translator?.close()
+                } catch (e: Exception) {
+                    Log.e(
+                        "RENpy_OFFLINE",
+                        "Translator bağlanmadı",
+                        e
+                    )
+                }
+
                 loading = false
             }
         }
@@ -530,7 +546,7 @@ fun RenPyApp() {
             Spacer(Modifier.height(6.dp))
 
             Text(
-                "İngilis dilindən Türk dilinə. İlk istifadədə model endirmək üçün internet lazımdır.",
+                "İngilis dilindən Türk dilinə. İlk istifadədə model üçün internet lazımdır.",
                 color = Color.LightGray,
                 fontSize = 12.sp
             )
@@ -559,6 +575,14 @@ fun RenPyApp() {
                     "Tərcümə: $translationCompleted / $translationTotal",
                     color = Color(0xFF80CBC4),
                     fontSize = 13.sp
+                )
+
+                LinearProgressIndicator(
+                    progress = {
+                        translationCompleted.toFloat() /
+                            translationTotal.toFloat()
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
