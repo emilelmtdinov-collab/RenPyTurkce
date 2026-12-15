@@ -247,6 +247,7 @@ def is_translatable_text(text):
 # ITEM CREATOR
 # =========================================================
 
+
 def make_item(
     file_path,
     line_number,
@@ -254,6 +255,18 @@ def make_item(
     original,
     text_type
 ):
+    if not is_translatable_text(original):
+        return None
+
+    return {
+        "file": file_path.replace("\\", "/"),
+        "line": line_number,
+        "speaker": speaker,
+        "original": original,
+        "translated": "",
+        "type": text_type
+    }
+
 
     if not is_translatable_text(original):
         return None
