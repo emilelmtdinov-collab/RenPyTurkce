@@ -1,4 +1,3 @@
-
 package com.renpy.turkce
 
 import com.chaquo.python.Python
@@ -47,7 +46,6 @@ class HybridRenPyTranslator {
         original: String,
         translated: String
     ): Boolean {
-
         if (translated.isBlank()) return false
 
         if (placeholders(original) != placeholders(translated)) {
@@ -61,7 +59,6 @@ class HybridRenPyTranslator {
         root: JSONObject,
         outputFile: File
     ) {
-
         outputFile.parentFile?.mkdirs()
 
         val tempFile = File(
@@ -93,7 +90,6 @@ class HybridRenPyTranslator {
         if (!outputFile.exists()) return result
 
         try {
-
             val root = JSONObject(
                 outputFile.readText(Charsets.UTF_8)
             )
@@ -102,7 +98,6 @@ class HybridRenPyTranslator {
                 ?: return result
 
             for (i in 0 until array.length()) {
-
                 val item = array.optJSONObject(i)
                     ?: continue
 
@@ -159,6 +154,120 @@ class HybridRenPyTranslator {
         return JSONObject(response)
     }
 
+    // Avtomatik tərcümə yoxlaması
+    private fun callReviewer(
+        apiKey: String,
+        batch: JSONArray
+    ): JSONArray {
+
+        val python = Python.getInstance()
+
+        val module = python.getModule(
+            "translation_reviewer"
+        )
+
+        val response = module.callAttr(
+            "review_batch_json",
+            apiKey,
+            batch.toString()
+        ).toString()
+
+        return JSONArray(response)
+    }
+
+    private fun reviewTranslations(
+        apiKey: String,
+        items: List<JSONObject>
+    ) {
+
+        if (apiKey.isBlank() || items.isEmpty()) return
+
+        try {
+            val reviewRequest = JSONArray()
+
+            for (item in items) {
+                val translated = item.optString(
+                    "translated",
+                    ""
+                )
+
+                if (translated.isBlank()) continue
+
+                reviewRequest.put(
+                    JSONObject().apply {
+                        put("id", item.opt("id"))
+                        put(
+                            "speaker",
+                            item.optString("speaker", "")
+                        )
+                        put(
+                            "type",
+                            item.optString("type", "")
+                        )
+                        put(
+                            "original",
+                            item.optString("original", "")
+                        )
+                        put("translated", translated)
+                    }
+                )
+            }
+
+            if (reviewRequest.length() == 0) return
+
+            val reviewed = callReviewer(
+                apiKey,
+                reviewRequest
+            )
+
+            val corrected = HashMap<String, String>()
+
+            for (i in 0 until reviewed.length()) {
+
+                val result = reviewed.optJSONObject(i)
+                    ?: continue
+
+                val id = result.optString("id", "")
+                val text = result.optString("translated", "")
+
+                if (id.isNotBlank() && text.isNotBlank()) {
+                    corrected[id] = text
+                }
+            }
+
+            for (item in items) {
+
+                val id = item.optString("id", "")
+                val correctedText = corrected[id]
+                    ?: continue
+
+                val original = item.optString(
+                    "original",
+                    ""
+                )
+
+                // Placeholder və format yoxlaması
+                if (
+                    isValidTranslation(
+                        original,
+                        correctedText
+                    )
+                ) {
+                    item.put(
+                        "translated",
+                        correctedText
+                    )
+                }
+            }
+
+        } catch (e: CancellationException) {
+            throw e
+
+        } catch (_: Exception) {
+            // Yoxlama uğursuz olsa ilkin tərcümə saxlanılır.
+        }
+    }
+
     suspend fun translateJson(
         apiKey: String,
         inputFile: File,
@@ -206,7 +315,6 @@ class HybridRenPyTranslator {
                     oldTranslation != null &&
                     isValidTranslation(original, oldTranslation)
                 ) {
-
                     item.put("translated", oldTranslation)
                     item.remove("error")
                     completed++
@@ -270,21 +378,29 @@ class HybridRenPyTranslator {
                     requestArray.put(
                         JSONObject().apply {
                             put("id", item.opt("id"))
-                            put("original", item.optString("original"))
-                            put("speaker", item.optString("speaker", ""))
-                            put("type", item.optString("type", "dialogue"))
+                            put(
+                                "original",
+                                item.optString("original")
+                            )
+                            put(
+                                "speaker",
+                                item.optString("speaker", "")
+                            )
+                            put(
+                                "type",
+                                item.optString("type", "dialogue")
+                            )
                             put("context_before", before)
                             put("context_after", after)
                         }
                     )
                 }
 
-                var aiResults = HashMap<String, String>()
+                val aiResults = HashMap<String, String>()
 
                 if (pythonReady) {
 
                     try {
-
                         val response = callGemini(
                             apiKey,
                             requestArray
@@ -318,6 +434,7 @@ class HybridRenPyTranslator {
                     }
                 }
 
+                // İlkin tərcümə
                 for (item in batchItems) {
 
                     val id = item.optString("id", "")
@@ -326,14 +443,12 @@ class HybridRenPyTranslator {
                     val aiText = aiResults[id]
 
                     try {
-
                         val translated: String
 
                         if (
                             aiText != null &&
                             isValidTranslation(original, aiText)
                         ) {
-
                             translated = aiText
                             aiCount++
 
@@ -375,6 +490,22 @@ class HybridRenPyTranslator {
                     withContext(Dispatchers.Main) {
                         onProgress(completed, total)
                     }
+                }
+
+                // İkinci mərhələ: avtomatik keyfiyyət yoxlaması
+                if (pythonReady) {
+
+                    val successfulItems = batchItems.filter {
+                        it.optString("translated", "").isNotBlank()
+                    }
+
+                    reviewTranslations(
+                        apiKey,
+                        successfulItems
+                    )
+
+                    // Düzəldilmiş nəticələri yadda saxla
+                    saveJson(root, outputFile)
                 }
 
                 position = end
