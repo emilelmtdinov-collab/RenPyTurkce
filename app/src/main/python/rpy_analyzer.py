@@ -1,4 +1,3 @@
-
 import os
 import re
 import json
@@ -6,9 +5,7 @@ import ast
 
 
 # Ren'Py string format
-STRING = r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\' '
-
-STRING = STRING.rstrip()
+STRING = r'''"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\' '''.strip()
 
 
 # Dialogue
@@ -28,7 +25,7 @@ SCREEN_RE = re.compile(
     r'(?P<text>' + STRING + r')'
 )
 
-# Blocks to skip
+# Blocks whose contents are code, not dialogue
 SKIP_BLOCK_RE = re.compile(
     r'^\s*(?:'
     r'(?:init\s+)?python\b.*:|'
@@ -38,7 +35,7 @@ SKIP_BLOCK_RE = re.compile(
     r')'
 )
 
-# Code statements
+# Ren'Py and screen-language code statements
 CODE_PREFIX_RE = re.compile(
     r'^\s*(?:'
     r'define|default|image|return|'
@@ -53,7 +50,19 @@ CODE_PREFIX_RE = re.compile(
     r'add|use|viewport|vbox|hbox|'
     r'grid|frame|bar|imagebutton|'
     r'key|timer|on|action|'
-    r'python_callback'
+    r'python_callback|'
+    r'style_prefix|id|tag|at|'
+    r'modal|zorder|variant|'
+    r'predict|sensitive|selected|'
+    r'focus|has|area|align|'
+    r'xysize|size|spacing|padding|'
+    r'background|foreground|'
+    r'color|font|outlines|'
+    r'text_align|text_size|'
+    r'layout|clipping|rotate|'
+    r'mouse|keyboard|draggable|'
+    r'droppable|unscrollable|'
+    r'scrollbars|side|pos|anchor'
     r')\b'
 )
 
@@ -66,15 +75,27 @@ FUNCTION_RE = re.compile(
     r'def\s+[A-Za-z_]\w*\s*\('
 )
 
+# Words that cannot be dialogue speakers
 INVALID_SPEAKERS = {
     "return", "define", "default", "image",
     "init", "python", "label", "if", "else",
     "elif", "for", "while", "pass", "class",
     "from", "import", "transform", "layeredimage",
-    "attribute", "group", "always", "zoom"
+    "attribute", "group", "always", "zoom",
+    "style_prefix", "id", "tag", "at",
+    "modal", "zorder", "variant", "predict",
+    "sensitive", "selected", "focus", "has",
+    "area", "align", "xysize", "size",
+    "spacing", "padding", "background",
+    "foreground", "color", "font",
+    "outlines", "text_align", "text_size",
+    "layout", "clipping", "rotate",
+    "mouse", "keyboard", "draggable",
+    "droppable", "unscrollable",
+    "scrollbars", "side", "pos", "anchor"
 }
 
-# Fayl uzantıları: bunlar tərcümə edilməməlidir.
+# Media and asset extensions
 ASSET_EXTENSIONS = (
     ".png", ".jpg", ".jpeg", ".webp", ".gif",
     ".avif", ".bmp", ".svg",
@@ -83,7 +104,6 @@ ASSET_EXTENSIONS = (
     ".ttf", ".otf", ".woff", ".woff2"
 )
 
-# Şəkil/audio/video yollarını tanımaq üçün.
 ASSET_PATH_RE = re.compile(
     r'(?i)(?:^|[\s"\'])'
     r'(?:[a-z0-9_. -]+/)+'
@@ -113,9 +133,7 @@ def is_asset_text(text):
 
     stripped = text.strip()
 
-    lower = stripped.lower()
-
-    if lower.endswith(ASSET_EXTENSIONS):
+    if stripped.lower().endswith(ASSET_EXTENSIONS):
         return True
 
     if ASSET_PATH_RE.search(stripped):
@@ -142,9 +160,11 @@ def is_code_line(line):
     if FUNCTION_RE.match(line):
         return True
 
+    # Function calls and code expressions
     if re.match(r'^\s*[A-Za-z_]\w*\s*\(', line):
         return True
 
+    # Block declarations
     if stripped.endswith(":"):
         return True
 
@@ -164,7 +184,6 @@ def make_item(
     if not original.strip():
         return None
 
-    # Asset fayl yollarını burax.
     if is_asset_text(original):
         return None
 
@@ -179,6 +198,7 @@ def make_item(
 
 
 def analyze_file(file_path, relative_path):
+
     results = []
 
     menu_indent = None
@@ -201,35 +221,37 @@ def analyze_file(file_path, relative_path):
 
         indent = get_indent(line)
 
-        # Aktiv blokun daxilindədirsə, ötür.
+        # Skip contents of code/image blocks
         if skip_block_indent is not None:
 
             if indent > skip_block_indent:
                 continue
-            else:
-                skip_block_indent = None
 
-        # Python və digər kod bloklarını ötür.
+            skip_block_indent = None
+
         if SKIP_BLOCK_RE.match(line):
             skip_block_indent = indent
             continue
 
-        # Menu blokunun başlanğıcı.
+        # Detect menu block
         if re.match(r'^\s*menu\s*:', line):
             menu_indent = indent
             continue
 
-        # Menu blokundan çıxış.
+        # Exit menu block
         if menu_indent is not None and indent <= menu_indent:
             menu_indent = None
 
-        # Menu mətnlərini tap.
+        # Extract menu options
         if menu_indent is not None and indent > menu_indent:
 
             match = MENU_RE.match(line)
 
             if match:
-                original = decode_text(match.group("text"))
+
+                original = decode_text(
+                    match.group("text")
+                )
 
                 item = make_item(
                     relative_path,
@@ -244,12 +266,14 @@ def analyze_file(file_path, relative_path):
 
                 continue
 
-        # Ekran yazılarını tap.
+        # Extract screen text
         match = SCREEN_RE.match(line)
 
         if match:
 
-            original = decode_text(match.group("text"))
+            original = decode_text(
+                match.group("text")
+            )
 
             item = make_item(
                 relative_path,
@@ -264,11 +288,11 @@ def analyze_file(file_path, relative_path):
 
             continue
 
-        # Kod sətirlərini ötür.
+        # Ignore code statements
         if is_code_line(line):
             continue
 
-        # Dialoq və narrasiyanı tap.
+        # Extract dialogue and narration
         match = DIALOGUE_RE.match(line)
 
         if match:
@@ -278,7 +302,9 @@ def analyze_file(file_path, relative_path):
             if speaker.lower() in INVALID_SPEAKERS:
                 continue
 
-            original = decode_text(match.group("text"))
+            original = decode_text(
+                match.group("text")
+            )
 
             item = make_item(
                 relative_path,
@@ -337,7 +363,7 @@ def analyze_folder(input_folder, output_json):
                     "error": str(error)
                 })
 
-    # Unikal ID-lər.
+    # Assign unique IDs
     for index, item in enumerate(translations, 1):
         item["id"] = index
 
