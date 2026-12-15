@@ -40,8 +40,8 @@ class OfflineRenPyTranslator {
     }
 
     private val placeholderRegex = Regex(
-        """(\[[^\]]+]|{[^{}]+}|%\([^)]+\)[a-zA-Z]|%[sdif])"""
-    )
+    """(\[[^\]]+\]|\{[^{}]+\}|%\([^)]+\)[a-zA-Z]|%[sdif])"""
+)
 
     private fun protectPlaceholders(
         text: String
