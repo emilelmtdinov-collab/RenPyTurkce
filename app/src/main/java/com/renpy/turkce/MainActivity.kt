@@ -1,3 +1,4 @@
+
 package com.renpy.turkce
 
 import android.os.Bundle
@@ -37,14 +38,6 @@ data class ExtractResult(
     val rpycCount: Int,
     val rpaCount: Int,
     val totalCount: Int
-)
-
-data class TranslationResult(
-    val success: Boolean,
-    val completed: String,
-    val total: String,
-    val error: String,
-    val output: File
 )
 
 class MainActivity : ComponentActivity() {
@@ -108,8 +101,12 @@ fun RenPyApp() {
         mutableStateOf("")
     }
 
-    var geminiApiKey by remember {
-        mutableStateOf("")
+    var translationCompleted by remember {
+        mutableIntStateOf(0)
+    }
+
+    var translationTotal by remember {
+        mutableIntStateOf(0)
     }
 
     var showFileContent by remember {
@@ -135,6 +132,8 @@ fun RenPyApp() {
             decompileInfo = ""
             jsonInfo = ""
             translationInfo = ""
+            translationCompleted = 0
+            translationTotal = 0
 
             scope.launch {
                 try {
@@ -331,14 +330,9 @@ fun RenPyApp() {
         }
     }
 
-    // GEMINI TƏRCÜMƏ
+    // OFFLINE TÜRK DİLİNƏ TƏRCÜMƏ
 
-    fun startGeminiTranslation() {
-
-        if (geminiApiKey.isBlank()) {
-            status = "Gemini API açarı daxil edilməyib."
-            return
-        }
+    fun startOfflineTranslation() {
 
         val input = File(
             context.cacheDir,
@@ -352,116 +346,73 @@ fun RenPyApp() {
 
         loading = true
         translationInfo = ""
+        translationCompleted = 0
+        translationTotal = 0
 
         scope.launch {
 
+            val translator = OfflineRenPyTranslator()
+
             try {
 
-                val result = withContext(Dispatchers.IO) {
+                status = "Tərcümə modeli yoxlanılır..."
 
-                    val output = File(
-                        context.cacheDir,
-                        "translation_translated.json"
-                    )
+                // İlk istifadədə model endirilir.
+                // Sonrakı istifadələrdə cihazdakı model işlədilir.
+                translator.downloadModel()
 
-                    val python = Python.getInstance()
+                status = "Türk dilinə offline tərcümə başlayır..."
 
-                    val module = python.getModule(
-                        "gemini_translator"
-                    )
+                val output = File(
+                    context.cacheDir,
+                    "translation_translated.json"
+                )
 
-                    // Python funksiyasının düzgün çağırılması:
-                    // translate(api_key, cache_dir)
+                val result = translator.translateJson(
+                    inputFile = input,
+                    outputFile = output
+                ) { completed, total ->
 
-                    val response = module.callAttr(
-                        "translate",
-                        geminiApiKey.trim(),
-                        context.cacheDir.absolutePath
-                    )
-
-                    if (response == null) {
-                        throw Exception(
-                            "Python boş cavab qaytardı."
-                        )
-                    }
-
-                    fun readPythonValue(key: String): String {
-
-                        val value = response.callAttr(
-                            "get",
-                            key
-                        )
-
-                        return value?.toString()
-                            ?.takeUnless { it == "None" }
-                            ?: ""
-                    }
-
-                    val success = readPythonValue("success")
-                        .equals("True", ignoreCase = true)
-
-                    val completed = readPythonValue("completed")
-                        .ifBlank { "0" }
-
-                    val total = readPythonValue("total")
-                        .ifBlank { "0" }
-
-                    val error = readPythonValue("error")
-                        .ifBlank {
-                            "Naməlum Gemini xətası"
-                        }
-
-                    TranslationResult(
-                        success = success,
-                        completed = completed,
-                        total = total,
-                        error = error,
-                        output = output
-                    )
+                    translationCompleted = completed
+                    translationTotal = total
                 }
 
-                translationInfo = if (result.success) {
+                translationInfo = """
+                    OFFLINE TƏRCÜMƏ TAMAMLANDI
 
-                    """
-                    TƏRCÜMƏ TAMAMLANDI
-
-                    Dil: Türkçe
+                    Mənbə dili: İngilis dili
+                    Hədəf dili: Türk dili
 
                     Tərcümə edilən mətnlər:
                     ${result.completed} / ${result.total}
 
                     Nəticə faylı:
-                    ${result.output.absolutePath}
-                    """.trimIndent()
+                    ${result.outputPath}
+                """.trimIndent()
 
-                } else {
-
-                    """
-                    TƏRCÜMƏ DAYANDI
-
-                    Tamamlanan:
-                    ${result.completed} / ${result.total}
-
-                    Xəta:
-                    ${result.error}
-
-                    Saxlanılan fayl:
-                    ${result.output.absolutePath}
-                    """.trimIndent()
-                }
-
-                status = if (result.success) {
-                    "Türk dilinə tərcümə tamamlandı."
-                } else {
-                    "Tərcümə yarımçıq qaldı."
-                }
+                status = "Türk dilinə offline tərcümə tamamlandı."
 
             } catch (e: Exception) {
 
-                translationInfo = Log.getStackTraceString(e)
-                status = "Gemini xətası: ${e.message}"
+                translationInfo = """
+                    TƏRCÜMƏ XƏTASI
+
+                    ${e.message}
+
+                    Əvvəlki tərcümələr saxlanılmış ola bilər.
+                """.trimIndent()
+
+                status = "Offline tərcümə xətası: ${e.message}"
+
+                Log.e(
+                    "RENpy_OFFLINE",
+                    "Offline tərcümə xətası",
+                    e
+                )
 
             } finally {
+
+                translator.close()
                 loading = false
             }
         }
@@ -571,43 +522,44 @@ fun RenPyApp() {
             HorizontalDivider(color = Color.DarkGray)
 
             Text(
-                "GEMINI API TƏRCÜMƏ",
+                "OFFLINE TƏRCÜMƏ",
                 color = Color.White,
                 fontSize = 16.sp
             )
 
             Spacer(Modifier.height(6.dp))
 
-            OutlinedTextField(
-                value = geminiApiKey,
-                onValueChange = {
-                    geminiApiKey = it
-                },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                visualTransformation =
-                    PasswordVisualTransformation(),
-                label = {
-                    Text("Gemini API açarı")
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedBorderColor = Color(0xFF448AFF),
-                    unfocusedBorderColor = Color.Gray
-                )
+            Text(
+                "İngilis dilindən Türk dilinə. İlk istifadədə model endirmək üçün internet lazımdır.",
+                color = Color.LightGray,
+                fontSize = 12.sp
             )
 
             Spacer(Modifier.height(6.dp))
 
             Button(
                 onClick = {
-                    startGeminiTranslation()
+                    startOfflineTranslation()
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !loading && jsonInfo.isNotEmpty()
+                enabled = !loading &&
+                    File(
+                        context.cacheDir,
+                        "translation.json"
+                    ).exists()
             ) {
-                Text("GEMINI İLƏ TÜRK DİLİNƏ TƏRCÜMƏ ET")
+                Text("OFFLINE TÜRK DİLİNƏ TƏRCÜMƏ ET")
+            }
+
+            if (translationTotal > 0) {
+
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    "Tərcümə: $translationCompleted / $translationTotal",
+                    color = Color(0xFF80CBC4),
+                    fontSize = 13.sp
+                )
             }
 
             Spacer(Modifier.height(8.dp))
