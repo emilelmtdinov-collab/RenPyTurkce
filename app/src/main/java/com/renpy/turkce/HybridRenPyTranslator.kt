@@ -1,5 +1,7 @@
+
 package com.renpy.turkce
 
+import android.util.Log
 import com.chaquo.python.Python
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -164,7 +166,6 @@ class HybridRenPyTranslator(
         return JSONObject(response)
     }
 
-    // Avtomatik tərcümə yoxlaması
     private fun callReviewer(
         apiKey: String,
         batch: JSONArray
@@ -286,9 +287,13 @@ class HybridRenPyTranslator(
 
             throw e
 
-        } catch (_: Exception) {
+        } catch (e: Exception) {
 
-            // Yoxlama uğursuz olsa ilkin tərcümə saxlanılır.
+            Log.e(
+                "GeminiReviewer",
+                "Tərcümə yoxlaması uğursuz oldu",
+                e
+            )
         }
     }
 
@@ -349,7 +354,6 @@ class HybridRenPyTranslator(
                 } else if (original.isBlank()) {
 
                     item.put("translated", "")
-
                     completed++
 
                 } else {
@@ -367,7 +371,6 @@ class HybridRenPyTranslator(
 
             var position = 0
 
-            // Seçilmiş batchSize qədər mətn göndər
             while (position < pending.size) {
 
                 val end = minOf(
@@ -452,7 +455,9 @@ class HybridRenPyTranslator(
 
                         val responseItems = response.optJSONArray(
                             "translations"
-                        ) ?: JSONArray()
+                        ) ?: throw Exception(
+                            "Gemini cavabında translations siyahısı yoxdur."
+                        )
 
                         for (i in 0 until responseItems.length()) {
 
@@ -471,13 +476,28 @@ class HybridRenPyTranslator(
                             }
                         }
 
+                        if (aiResults.isEmpty()) {
+                            throw Exception(
+                                "Gemini boş tərcümə siyahısı qaytardı."
+                            )
+                        }
+
                     } catch (e: CancellationException) {
 
                         throw e
 
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
 
-                        aiResults.clear()
+                        Log.e(
+                            "GeminiTranslator",
+                            "Gemini sorğusu uğursuz oldu",
+                            e
+                        )
+
+                        throw Exception(
+                            "GEMINI API XƏTASI: ${e.message}",
+                            e
+                        )
                     }
                 }
 
@@ -550,7 +570,7 @@ class HybridRenPyTranslator(
                     }
                 }
 
-                // İkinci mərhələ: avtomatik keyfiyyət yoxlaması
+                // Avtomatik keyfiyyət yoxlaması
                 if (pythonReady) {
 
                     val successfulItems = batchItems.filter {
