@@ -1,4 +1,3 @@
-
 package com.renpy.turkce
 
 import android.os.Bundle
@@ -40,6 +39,7 @@ data class ExtractResult(
 )
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun RenPyApp() {
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -90,6 +91,10 @@ fun RenPyApp() {
         mutableStateOf("")
     }
 
+    var jsonInfo by remember {
+        mutableStateOf("")
+    }
+
     var showFileContent by remember {
         mutableStateOf(false)
     }
@@ -97,7 +102,9 @@ fun RenPyApp() {
     val archivePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
+
         if (uri != null) {
+
             loading = true
             extractedFiles = emptyList()
             rpycFiles = emptyList()
@@ -106,9 +113,12 @@ fun RenPyApp() {
             showFileContent = false
             analysisInfo = ""
             decompileInfo = ""
+            jsonInfo = ""
 
             scope.launch {
+
                 try {
+
                     val result = extractArchive(context, uri)
 
                     extractedFiles = result.textFiles
@@ -126,7 +136,9 @@ fun RenPyApp() {
                     status = "Arxiv uğurla açıldı."
 
                 } catch (e: Exception) {
+
                     status = "Xəta: ${e.message}"
+
                 } finally {
                     loading = false
                 }
@@ -134,7 +146,10 @@ fun RenPyApp() {
         }
     }
 
+    // RPYC DEKOMPİLYASİYA
+
     fun startDecompilation() {
+
         if (rpycFiles.isEmpty()) {
             status = "RPYC faylı tapılmadı."
             return
@@ -142,10 +157,14 @@ fun RenPyApp() {
 
         loading = true
         decompileInfo = ""
+        jsonInfo = ""
 
         scope.launch {
+
             try {
+
                 val result = withContext(Dispatchers.IO) {
+
                     val input = File(
                         context.cacheDir,
                         "renpy_extracted"
@@ -204,22 +223,112 @@ fun RenPyApp() {
                 status = "Dekom­pilyasiya tamamlandı."
 
             } catch (e: Exception) {
+
                 decompileInfo = Log.getStackTraceString(e)
                 status = "Python xətası: ${e.message}"
+
             } finally {
                 loading = false
             }
         }
     }
 
+    // RPY → JSON ANALİZ
+
+    fun startTextAnalysis() {
+
+        val inputFolder = File(
+            context.cacheDir,
+            "renpy_decompiled"
+        )
+
+        val rpyFiles = inputFolder.walkTopDown()
+            .filter {
+                it.isFile &&
+                it.extension.equals("rpy", ignoreCase = true)
+            }
+            .toList()
+
+        if (rpyFiles.isEmpty()) {
+            status = "Analiz üçün RPY faylı tapılmadı. Əvvəl dekompilyasiya et."
+            return
+        }
+
+        loading = true
+        jsonInfo = ""
+
+        scope.launch {
+
+            try {
+
+                val result = withContext(Dispatchers.IO) {
+
+                    val python = Python.getInstance()
+                    val module = python.getModule("rpy_analyzer")
+
+                    val outputJson = File(
+                        context.cacheDir,
+                        "translation.json"
+                    )
+
+                    val response = module.callAttr(
+                        "analyze_folder",
+                        inputFolder.absolutePath,
+                        outputJson.absolutePath
+                    )
+
+                    val filesCount = response
+                        .callAttr("get", "files_analyzed")
+                        .toString()
+
+                    val textsCount = response
+                        .callAttr("get", "total_texts")
+                        .toString()
+
+                    Triple(
+                        filesCount,
+                        textsCount,
+                        outputJson
+                    )
+                }
+
+                jsonInfo = """
+                    JSON ANALİZİ TAMAMLANDI
+
+                    Analiz edilən RPY faylları: ${result.first}
+
+                    Tapılan mətnlər: ${result.second}
+
+                    JSON faylı:
+                    ${result.third.absolutePath}
+                """.trimIndent()
+
+                status = "Mətnlər JSON formatında çıxarıldı."
+
+            } catch (e: Exception) {
+
+                jsonInfo = Log.getStackTraceString(e)
+                status = "JSON analiz xətası: ${e.message}"
+
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    // FAYL AÇMA
+
     fun openFile(file: File) {
+
         selectedFile = file
         showFileContent = true
         fileContent = "Mətn yüklənir..."
         loading = true
 
         scope.launch {
+
             try {
+
                 fileContent = withContext(Dispatchers.IO) {
                     file.readText(Charsets.UTF_8)
                 }
@@ -227,8 +336,10 @@ fun RenPyApp() {
                 status = "Fayl oxundu: ${file.name}"
 
             } catch (e: Exception) {
+
                 fileContent = "Oxuma xətası: ${e.message}"
                 status = "Fayl oxuna bilmədi."
+
             } finally {
                 loading = false
             }
@@ -241,6 +352,8 @@ fun RenPyApp() {
         fileContent = ""
     }
 
+    // İSTİFADƏÇİ İNTERFEYSİ
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Color(0xFF448AFF),
@@ -248,14 +361,13 @@ fun RenPyApp() {
             surface = Color(0xFF1C2230)
         )
     ) {
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF10131C))
                 .padding(12.dp)
         ) {
-
-            // ÜST HİSSƏ
 
             Text(
                 "RenPy Türkçe Pro",
@@ -287,6 +399,21 @@ fun RenPyApp() {
                 Text("RPYC FAYLLARINI AÇ (${rpycFiles.size})")
             }
 
+            Spacer(Modifier.height(6.dp))
+
+            Button(
+                onClick = {
+                    startTextAnalysis()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !loading && extractedFiles.any {
+                    it.isFile &&
+                    it.extension.equals("rpy", ignoreCase = true)
+                }
+            ) {
+                Text("MƏTNLƏRİ JSON-A ÇIXAR")
+            }
+
             Spacer(Modifier.height(8.dp))
 
             Text(
@@ -296,17 +423,15 @@ fun RenPyApp() {
             )
 
             if (loading) {
+
                 Spacer(Modifier.height(6.dp))
+
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            // MƏZMUN HİSSƏSİ
-
             if (!showFileContent) {
-
-                // ANALİZ MƏLUMATLARI SÜRÜŞDÜRÜLƏ BİLƏN HİSSƏ
 
                 Column(
                     modifier = Modifier
@@ -316,6 +441,7 @@ fun RenPyApp() {
                             rememberScrollState()
                         )
                 ) {
+
                     if (analysisInfo.isNotEmpty()) {
                         Text(
                             analysisInfo,
@@ -325,12 +451,24 @@ fun RenPyApp() {
                     }
 
                     if (decompileInfo.isNotEmpty()) {
+
                         Spacer(Modifier.height(8.dp))
 
                         Text(
                             decompileInfo,
                             color = Color(0xFFFFD180),
                             fontSize = 11.sp
+                        )
+                    }
+
+                    if (jsonInfo.isNotEmpty()) {
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Text(
+                            jsonInfo,
+                            color = Color(0xFF80CBC4),
+                            fontSize = 12.sp
                         )
                     }
                 }
@@ -345,13 +483,12 @@ fun RenPyApp() {
 
                 Spacer(Modifier.height(5.dp))
 
-                // AYRICA SÜRÜŞDÜRÜLƏN FAYL SİYAHISI
-
                 LazyColumn(
                     modifier = Modifier
                         .weight(0.58f)
                         .fillMaxWidth()
                 ) {
+
                     items(
                         items = extractedFiles,
                         key = { it.absolutePath }
@@ -368,9 +505,11 @@ fun RenPyApp() {
                                 containerColor = Color(0xFF202A3A)
                             )
                         ) {
+
                             Column(
                                 modifier = Modifier.padding(12.dp)
                             ) {
+
                                 Text(
                                     file.name,
                                     color = Color.White,
@@ -389,12 +528,11 @@ fun RenPyApp() {
 
             } else {
 
-                // FAYL OXUMA EKRANI
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+
                     Text(
                         "FAYL MƏZMUNU",
                         color = Color.White,
@@ -405,6 +543,7 @@ fun RenPyApp() {
                         "GERİ",
                         color = Color(0xFF80CBC4),
                         modifier = Modifier.clickable {
+
                             showFileContent = false
                             selectedFile = null
                             fileContent = ""
@@ -443,6 +582,8 @@ fun RenPyApp() {
         }
     }
 }
+
+// ZIP / APK ARXİVİNİ ÇIXARMA
 
 suspend fun extractArchive(
     context: android.content.Context,
@@ -518,6 +659,7 @@ suspend fun extractArchive(
                             val buffer = ByteArray(8192)
 
                             while (true) {
+
                                 val count = zip.read(buffer)
 
                                 if (count == -1) break
@@ -543,6 +685,7 @@ suspend fun extractArchive(
                         }
 
                         when (extension) {
+
                             "rpyc", "rpymc" -> {
                                 rpycCount++
                                 rpycFiles.add(outputFile)
