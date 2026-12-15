@@ -1,6 +1,7 @@
 
 package com.renpy.turkce
 
+import android.util.Log
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
@@ -9,6 +10,7 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -20,218 +22,131 @@ data class OfflineTranslationResult(
 
 class OfflineRenPyTranslator {
 
-    private val translator: Translator
+    private val options = TranslatorOptions.Builder()
+        .setSourceLanguage(TranslateLanguage.ENGLISH)
+        .setTargetLanguage(TranslateLanguage.TURKISH)
+        .build()
 
-    init {
-        val options = TranslatorOptions.Builder()
-            .setSourceLanguage(TranslateLanguage.ENGLISH)
-            .setTargetLanguage(TranslateLanguage.TURKISH)
-            .build()
+    private val translator: Translator =
+        Translation.getClient(options)
 
-        translator = Translation.getClient(options)
-    }
-
-    /**
-     * Türk dili modelini telefona yükləyir.
-     * İlk yükləmə üçün internet lazımdır.
-     */
     suspend fun downloadModel() {
-        val conditions = DownloadConditions.Builder()
-            .build()
+        withContext(Dispatchers.IO) {
+            val conditions = DownloadConditions.Builder()
+                .build()
 
-        translator.downloadModelIfNeeded(conditions).await()
+            translator.downloadModelIfNeeded(conditions).await()
+        }
     }
 
-    /**
-     * Ren'Py dəyişənlərini və format kodlarını qoruyur.
-     */
+    private val placeholderRegex = Regex(
+        """(\[[^\]]+]|{[^{}]+}|%\([^)]+\)[a-zA-Z]|%[sdif])"""
+    )
+
     private fun protectPlaceholders(
         text: String
     ): Pair<String, List<String>> {
 
         val placeholders = mutableListOf<String>()
 
-        val regex = Regex(
-            """(\[[^\]]+]|{[^{}]+}|%\([^)]+\)[a-zA-Z]|%[sdif])"""
-        )
-
-        val protectedText = regex.replace(text) { match ->
-            val index = placeholders.size
-            placeholders.add(match.value)
-            "ZXQPLACEHOLDER${index}QXZ"
+        val protectedText = placeholderRegex.replace(text) {
+            val token = "ZXQPLACEHOLDER${placeholders.size}QXZ"
+            placeholders.add(it.value)
+            token
         }
 
-        return protectedText to placeholders
+        return Pair(protectedText, placeholders)
     }
 
-    /**
-     * Qorunan dəyişənləri ilkin vəziyyətinə qaytarır.
-     */
     private fun restorePlaceholders(
-        translatedText: String,
+        text: String,
         placeholders: List<String>
     ): String {
 
-        var result = translatedText
+        var result = text
 
         placeholders.forEachIndexed { index, original ->
             val token = "ZXQPLACEHOLDER${index}QXZ"
 
-            if (!result.contains(token, ignoreCase = true)) {
-                throw Exception(
-                    "Tərcümə zamanı qorunan dəyişən itdi: $original"
+            if (!result.contains(token)) {
+                throw IllegalStateException(
+                    "Placeholder qorunmadı: $original"
                 )
             }
 
-            result = result.replace(
-                token,
-                original,
-                ignoreCase = true
-            )
+            result = result.replace(token, original)
         }
 
         return result
     }
 
-    /**
-     * Bir mətni ingilis dilindən türk dilinə çevirir.
-     */
-    suspend fun translateText(text: String): String {
+    suspend fun translateText(
+        original: String
+    ): String {
 
-        if (text.isBlank()) return text
+        if (original.isBlank()) return original
 
-        val protected = protectPlaceholders(text)
+        val (protectedText, placeholders) =
+            protectPlaceholders(original)
 
-        val translated = translator
-            .translate(protected.first)
-            .await()
+        val translated = withContext(Dispatchers.IO) {
+            translator.translate(protectedText).await()
+        }
 
         return restorePlaceholders(
             translated,
-            protected.second
+            placeholders
         )
     }
 
-    /**
-     * translation.json faylını oxuyur,
-     * mətnləri çevirir və translation_translated.json yaradır.
-     *
-     * JSON formatı:
-     * {
-     *   "translations": [
-     *     {
-     *       "id": "1",
-     *       "original": "Hello",
-     *       "translated": ""
-     *     }
-     *   ]
-     * }
-     */
     suspend fun translateJson(
         inputFile: File,
         outputFile: File,
-        onProgress: (Int, Int) -> Unit = { _, _ -> }
+        onProgress: (Int, Int) -> Unit
     ): OfflineTranslationResult {
+
+        if (!inputFile.exists()) {
+            throw IllegalArgumentException(
+                "translation.json tapılmadı: ${inputFile.absolutePath}"
+            )
+        }
 
         return withContext(Dispatchers.IO) {
 
-            if (!inputFile.exists()) {
-                throw Exception(
-                    "translation.json faylı tapılmadı."
-                )
-            }
-
-            outputFile.parentFile?.mkdirs()
-
-            val root = JSONObject(
-                inputFile.readText(Charsets.UTF_8)
-            )
+            val inputText = inputFile.readText(Charsets.UTF_8)
+            val root = JSONObject(inputText)
 
             val translations = root.optJSONArray("translations")
-                ?: throw Exception(
-                    "JSON daxilində translations siyahısı tapılmadı."
+                ?: throw IllegalArgumentException(
+                    "JSON daxilində translations siyahısı yoxdur."
                 )
 
             val total = translations.length()
 
-            if (total == 0) {
-                throw Exception(
-                    "Tərcümə ediləcək mətn yoxdur."
-                )
-            }
-
-            // Əvvəlki tərcümələri yadda saxla.
-            val previousMap = mutableMapOf<String, String>()
-
-            if (outputFile.exists()) {
-                try {
-                    val previousRoot = JSONObject(
-                        outputFile.readText(Charsets.UTF_8)
-                    )
-
-                    val previousArray =
-                        previousRoot.optJSONArray("translations")
-
-                    if (previousArray != null) {
-                        for (i in 0 until previousArray.length()) {
-                            val item = previousArray.optJSONObject(i)
-                                ?: continue
-
-                            val id = item.optString("id")
-                            val translated = item.optString("translated")
-
-                            if (id.isNotBlank() && translated.isNotBlank()) {
-                                previousMap[id] = translated
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                    previousMap.clear()
-                }
-            }
-
-            // Əvvəlki tərcümələri yeni JSON-a köçür.
-            for (i in 0 until total) {
-                val item = translations.optJSONObject(i)
-                    ?: continue
-
-                val id = item.optString("id")
-                val previous = previousMap[id]
-
-                if (!previous.isNullOrBlank()) {
-                    item.put("translated", previous)
-                }
-            }
+            val previousTranslations = loadPreviousTranslations(outputFile)
 
             var completed = 0
 
-            // Artıq tərcümə olunmuş mətnləri hesabla.
             for (i in 0 until total) {
-                val item = translations.optJSONObject(i)
-                    ?: continue
 
-                if (item.optString("translated").isNotBlank()) {
+                val item = translations.getJSONObject(i)
+
+                val id = item.optString("id", i.toString())
+                val original = item.optString("original", "")
+
+                if (original.isBlank()) {
                     completed++
-                }
-            }
-
-            // Qalan mətnləri tərcümə et.
-            for (i in 0 until total) {
-
-                val item = translations.optJSONObject(i)
-                    ?: continue
-
-                val original = item.optString("original")
-                val existing = item.optString("translated")
-
-                if (existing.isNotBlank()) {
+                    withContext(Dispatchers.Main) {
+                        onProgress(completed, total)
+                    }
                     continue
                 }
 
-                if (original.isBlank()) {
-                    item.put("translated", "")
+                val previous = previousTranslations.optString(id, "")
+
+                if (previous.isNotBlank()) {
+                    item.put("translated", previous)
                     completed++
-                    saveJson(root, outputFile)
 
                     withContext(Dispatchers.Main) {
                         onProgress(completed, total)
@@ -240,27 +155,36 @@ class OfflineRenPyTranslator {
                     continue
                 }
 
-                val translatedText = translateText(original)
+                try {
+                    val translated = translateText(original)
 
-                if (translatedText.isBlank()) {
-                    throw Exception(
-                        "Boş tərcümə alındı. ID: ${item.optString("id")}"
+                    item.put("translated", translated)
+                    previousTranslations.put(id, translated)
+
+                    saveJson(
+                        root,
+                        outputFile
                     )
+
+                } catch (e: Exception) {
+
+                    Log.e(
+                        "RenPyTranslator",
+                        "Tərcümə xətası: $original",
+                        e
+                    )
+
+                    item.put("translated", original)
+                    item.put("error", e.message ?: "Tərcümə xətası")
                 }
 
-                item.put("translated", translatedText)
-
                 completed++
-
-                // Hər mətn bitdikdən sonra nəticəni saxla.
-                saveJson(root, outputFile)
 
                 withContext(Dispatchers.Main) {
                     onProgress(completed, total)
                 }
             }
 
-            // Son nəticəni saxla.
             saveJson(root, outputFile)
 
             OfflineTranslationResult(
@@ -271,13 +195,46 @@ class OfflineRenPyTranslator {
         }
     }
 
-    /**
-     * JSON-u müvəqqəti fayla yazır, sonra əsas faylı yeniləyir.
-     */
+    private fun loadPreviousTranslations(
+        outputFile: File
+    ): JSONObject {
+
+        if (!outputFile.exists()) {
+            return JSONObject()
+        }
+
+        return try {
+            val root = JSONObject(
+                outputFile.readText(Charsets.UTF_8)
+            )
+
+            val array = root.optJSONArray("translations")
+                ?: return JSONObject()
+
+            val result = JSONObject()
+
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                val id = item.optString("id", "")
+                val translated = item.optString("translated", "")
+
+                if (id.isNotBlank() && translated.isNotBlank()) {
+                    result.put(id, translated)
+                }
+            }
+
+            result
+
+        } catch (e: Exception) {
+            JSONObject()
+        }
+    }
+
     private fun saveJson(
         root: JSONObject,
         outputFile: File
     ) {
+
         outputFile.parentFile?.mkdirs()
 
         val tempFile = File(
@@ -298,9 +255,6 @@ class OfflineRenPyTranslator {
         tempFile.delete()
     }
 
-    /**
-     * İş bitdikdə translator resurslarını bağlayır.
-     */
     fun close() {
         translator.close()
     }
