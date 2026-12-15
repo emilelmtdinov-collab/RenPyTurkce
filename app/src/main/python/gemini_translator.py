@@ -45,20 +45,19 @@ def translate_batch(api_key, batch):
     prompt = """
 You are a professional Ren'Py visual novel translator.
 
-Translate the following texts from their original language
-into natural Turkish.
+Translate all provided texts into natural Turkish.
 
-IMPORTANT RULES:
-1. Translate ONLY the text.
-2. Preserve the original meaning.
-3. Preserve character names.
-4. Preserve placeholders such as [player_name], {i}, {b}, %(name)s.
-5. Preserve Ren'Py formatting tags.
-6. Do not translate programming commands.
-7. Do not add explanations.
+Rules:
+1. Preserve the original meaning.
+2. Preserve character names.
+3. Preserve placeholders such as [player_name], {i}, {b}, %(name)s.
+4. Preserve Ren'Py formatting tags.
+5. Do not translate programming commands.
+6. Return every supplied ID exactly once.
+7. Do not omit any text.
 8. Return valid JSON only.
 
-Required JSON format:
+Required format:
 {
   "translations": [
     {
@@ -75,15 +74,11 @@ Texts:
     )
 
     payload = {
-        "contents": [
-            {
-                "parts": [
-                    {
-                        "text": prompt
-                    }
-                ]
-            }
-        ],
+        "contents": [{
+            "parts": [{
+                "text": prompt
+            }]
+        }],
         "generationConfig": {
             "temperature": 0.2,
             "responseMimeType": "application/json",
@@ -171,9 +166,6 @@ Texts:
                 "Bağlantı vaxtı bitdi: " + str(e)
             )
 
-        except Exception:
-            raise
-
     raise Exception("Tərcümə uğursuz oldu.")
 
 
@@ -192,6 +184,7 @@ def translate_file(api_key, input_path, output_path):
         }
 
     try:
+
         with open(
             input_path,
             "r",
@@ -207,14 +200,51 @@ def translate_file(api_key, input_path, output_path):
                 "error": "Tərcümə ediləcək mətn tapılmadı."
             }
 
+        # Əvvəlki tərcümələri yüklə
+        if os.path.exists(output_path):
+
+            with open(
+                output_path,
+                "r",
+                encoding="utf-8"
+            ) as file:
+
+                previous = json.load(file)
+
+            previous_items = previous.get(
+                "translations", []
+            )
+
+            previous_map = {
+                str(item.get("id")): item.get("translated", "")
+                for item in previous_items
+                if item.get("translated")
+            }
+
+        else:
+            previous_map = {}
+
+        # Əvvəlki nəticələri saxla
+        for item in translations:
+
+            item_id = str(item.get("id"))
+
+            if item_id in previous_map:
+                item["translated"] = previous_map[item_id]
+
         total = len(translations)
-        completed = 0
 
-        for start in range(0, total, BATCH_SIZE):
+        pending = [
+            item for item in translations
+            if not item.get("translated")
+        ]
 
-            batch = translations[
-                start:start + BATCH_SIZE
-            ]
+        completed = total - len(pending)
+
+        # Tərcümə üçün paketlər
+        for start in range(0, len(pending), BATCH_SIZE):
+
+            batch = pending[start:start + BATCH_SIZE]
 
             result = translate_batch(
                 api_key,
@@ -230,15 +260,36 @@ def translate_file(api_key, input_path, output_path):
                 for item in translated_items
             }
 
+            expected_ids = {
+                str(item.get("id"))
+                for item in batch
+            }
+
+            returned_ids = set(result_map.keys())
+
+            if expected_ids != returned_ids:
+                raise Exception(
+                    "Gemini bəzi mətnləri buraxdı və ya ID-ləri dəyişdi."
+                )
+
             for item in batch:
 
                 item_id = str(item.get("id"))
+                translated = result_map[item_id]
 
-                if item_id in result_map:
-                    item["translated"] = result_map[item_id]
-                    completed += 1
+                if not isinstance(translated, str) or not translated.strip():
+                    raise Exception(
+                        "Boş tərcümə alındı. ID: " + item_id
+                    )
 
-            # Hər paketdən sonra nəticəni saxla
+                item["translated"] = translated
+
+            completed = sum(
+                1 for item in translations
+                if item.get("translated")
+            )
+
+            # Hər paketdən sonra yadda saxla
             with open(
                 output_path,
                 "w",
@@ -261,8 +312,13 @@ def translate_file(api_key, input_path, output_path):
 
             time.sleep(1)
 
+        completed = sum(
+            1 for item in translations
+            if item.get("translated")
+        )
+
         return {
-            "success": True,
+            "success": completed == total,
             "total": total,
             "completed": completed,
             "output": output_path
