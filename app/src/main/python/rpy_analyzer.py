@@ -1,301 +1,425 @@
+
 import os
 import re
 import json
 import ast
+import sys
+import traceback
 
 
-# Ren'Py string format
-STRING = r'''"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\' '''.strip()
+# =========================================================
+# RENPY TURKCE PRO - RPY TEXT ANALYZER
+# =========================================================
 
+VERSION = 1
 
-# Dialogue
+STRING_LITERAL_RE = re.compile(
+    r"""(?P<literal>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+)
+
 DIALOGUE_RE = re.compile(
-    r'^\s*(?:(?P<speaker>[A-Za-z_]\w*)\s+)?'
-    r'(?P<text>' + STRING + r')\s*(?:#.*)?$'
+    r"""^\s*(?:(?P<speaker>[A-Za-z_]\w*)\s+)?(?P<literal>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*(?:#.*)?$"""
 )
 
-# Menu options
-MENU_RE = re.compile(
-    r'^\s*(?P<text>' + STRING + r')\s*:\s*(?:#.*)?$'
+SCREEN_LINE_RE = re.compile(
+    r"""^\s*(?P<kind>text|textbutton|label|button)\s+(?P<rest>.+?)\s*$"""
 )
 
-# Screen text
-SCREEN_RE = re.compile(
-    r'^\s*(?P<kind>textbutton|text)\s+'
-    r'(?P<text>' + STRING + r')'
-)
+MENU_RE = re.compile(r"^\s*menu\s*:")
 
-# Blocks whose contents are code, not dialogue
+SCREEN_RE = re.compile(r"^\s*screen\s+[^:]+:")
+
 SKIP_BLOCK_RE = re.compile(
-    r'^\s*(?:'
-    r'(?:init\s+)?python\b.*:|'
-    r'layeredimage\b.*:|'
-    r'transform\b.*:|'
-    r'style\b.*:'
-    r')'
+    r"^\s*(?:"
+    r"init\s+python(?:\s+\w+)?|"
+    r"python(?:\s+\w+)?|"
+    r"style\s+\w+|"
+    r"transform\s+\w+|"
+    r"layeredimage\s+\w+"
+    r")\s*:"
 )
 
-# Ren'Py and screen-language code statements
-CODE_PREFIX_RE = re.compile(
-    r'^\s*(?:'
-    r'define|default|image|return|'
-    r'init|python|label|'
-    r'layeredimage|transform|style|'
-    r'attribute|group|always|'
-    r'zoom|xalign|yalign|xpos|ypos|'
-    r'if|elif|else|for|while|'
-    r'import|from|class|pass|'
-    r'with|play|stop|queue|scene|show|hide|'
-    r'call|jump|pause|window|'
-    r'add|use|viewport|vbox|hbox|'
-    r'grid|frame|bar|imagebutton|'
-    r'key|timer|on|action|'
-    r'python_callback|'
-    r'style_prefix|id|tag|at|'
-    r'modal|zorder|variant|'
-    r'predict|sensitive|selected|'
-    r'focus|has|area|align|'
-    r'xysize|size|spacing|padding|'
-    r'background|foreground|'
-    r'color|font|outlines|'
-    r'text_align|text_size|'
-    r'layout|clipping|rotate|'
-    r'mouse|keyboard|draggable|'
-    r'droppable|unscrollable|'
-    r'scrollbars|side|pos|anchor'
-    r')\b'
-)
-
-ASSIGNMENT_RE = re.compile(
-    r'^\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*='
-)
-
-FUNCTION_RE = re.compile(
-    r'^\s*(?:[A-Za-z_]\w*\s+)?'
-    r'def\s+[A-Za-z_]\w*\s*\('
-)
-
-# Words that cannot be dialogue speakers
 INVALID_SPEAKERS = {
-    "return", "define", "default", "image",
-    "init", "python", "label", "if", "else",
-    "elif", "for", "while", "pass", "class",
-    "from", "import", "transform", "layeredimage",
-    "attribute", "group", "always", "zoom",
-    "style_prefix", "id", "tag", "at",
-    "modal", "zorder", "variant", "predict",
-    "sensitive", "selected", "focus", "has",
-    "area", "align", "xysize", "size",
-    "spacing", "padding", "background",
-    "foreground", "color", "font",
-    "outlines", "text_align", "text_size",
-    "layout", "clipping", "rotate",
-    "mouse", "keyboard", "draggable",
-    "droppable", "unscrollable",
-    "scrollbars", "side", "pos", "anchor"
+    "style_prefix",
+    "id",
+    "tag",
+    "at",
+    "modal",
+    "zorder",
+    "variant",
+    "style",
+    "xpos",
+    "ypos",
+    "xalign",
+    "yalign",
+    "align",
+    "anchor",
+    "size",
+    "color",
+    "background",
+    "foreground",
+    "action",
+    "hover",
+    "selected",
+    "sensitive",
+    "default",
+    "value",
+    "range",
+    "bar",
+    "text",
+    "textbutton",
+    "button",
+    "input",
+    "key",
+    "timer",
+    "use",
+    "add",
+    "voice",
+    "play",
+    "stop",
+    "queue",
+    "scene",
+    "show",
+    "hide",
+    "image",
+    "define",
+    "default",
+    "return",
+    "jump",
+    "call",
+    "if",
+    "elif",
+    "while",
+    "for",
+    "pass",
+    "init",
+    "python",
 }
 
-# Media and asset extensions
 ASSET_EXTENSIONS = (
-    ".png", ".jpg", ".jpeg", ".webp", ".gif",
-    ".avif", ".bmp", ".svg",
-    ".ogg", ".mp3", ".wav", ".opus", ".flac",
-    ".mp4", ".webm", ".avi", ".mov",
-    ".ttf", ".otf", ".woff", ".woff2"
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".bmp",
+    ".avif",
+    ".ogg",
+    ".mp3",
+    ".wav",
+    ".mp4",
+    ".webm",
+    ".ttf",
+    ".otf",
+    ".rpy",
+    ".rpyc",
+    ".rpa",
 )
 
 ASSET_PATH_RE = re.compile(
-    r'(?i)(?:^|[\s"\'])'
-    r'(?:[a-z0-9_. -]+/)+'
-    r'[a-z0-9_. -]+\.(?:'
-    r'png|jpe?g|webp|gif|avif|bmp|svg|'
-    r'ogg|mp3|wav|opus|flac|'
-    r'mp4|webm|avi|mov|ttf|otf|woff2?'
-    r')\b'
+    r"""(?:[/\\]|(?:\.png|\.jpg|\.jpeg|\.webp|\.gif|\.bmp|\.ogg|\.mp3|\.wav|\.mp4|\.webm|\.ttf|\.otf|\.rpyc?|\.rpa))""",
+    re.IGNORECASE
+)
+
+PLACEHOLDER_RE = re.compile(
+    r"\[[^\]]*\]|\{[^{}]*\}"
+)
+
+CODE_PREFIX_RE = re.compile(
+    r"^\s*(?:"
+    r"define|default|image|transform|style|init|"
+    r"python|screen|label|layeredimage|translate|"
+    r"play|queue|stop|scene|show|hide|jump|call|"
+    r"return|if|elif|else|while|for|pass|"
+    r"import|from|class|def|"
+    r"config\.|persistent\.|renpy\.|"
+    r")\b"
 )
 
 
-def decode_text(value):
-    try:
-        result = ast.literal_eval(value)
-        return result if isinstance(result, str) else None
-    except Exception:
-        return None
-
+# =========================================================
+# BASIC FUNCTIONS
+# =========================================================
 
 def get_indent(line):
-    return len(line) - len(line.lstrip(" \t"))
+    return len(line) - len(line.lstrip())
 
 
-def is_asset_text(text):
+def decode_text(literal):
+    """
+    Python string literal-ni oxuyur.
+    Escape simvollarini qoruyaraq normal metne cevirir.
+    """
+
+    try:
+        value = ast.literal_eval(literal)
+
+        if isinstance(value, str):
+            return value
+
+    except Exception:
+        pass
+
+    if len(literal) >= 2:
+        return literal[1:-1]
+
+    return literal
+
+
+def has_letters(text):
+    return any(char.isalpha() for char in text)
+
+
+def is_placeholder_only(text):
+    """
+    Yalniz RenPy deyisenlerinden ibaret metnleri
+    tercume siyahisindan cixarir.
+    """
+
+    cleaned = PLACEHOLDER_RE.sub("", text)
+    cleaned = cleaned.strip()
+
+    return not has_letters(cleaned)
+
+
+def is_asset_path(text):
+    text = text.strip()
+
+    if ASSET_PATH_RE.search(text):
+        return True
+
+    if "/" in text or "\\" in text:
+        return True
+
+    return False
+
+
+def is_technical_name(text):
+    """
+    chester_arms_labcoat, lukas_body kimi
+    texniki adlari filtrləyir.
+    """
+
+    text = text.strip()
+
     if not text:
         return True
 
-    stripped = text.strip()
-
-    if stripped.lower().endswith(ASSET_EXTENSIONS):
+    if "_" in text and not any(char.isspace() for char in text):
         return True
 
-    if ASSET_PATH_RE.search(stripped):
-        return True
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", text):
+        if not any(char.isspace() for char in text):
+            if not re.search(r"[.!?]", text):
+                return True
 
     return False
 
 
-def is_code_line(line):
-    stripped = line.strip()
+def is_translatable_text(text):
+    """
+    Tercumeye yararli metn olub-olmadigini yoxlayir.
+    """
 
-    if not stripped:
-        return True
+    if not isinstance(text, str):
+        return False
 
-    if stripped.startswith("#"):
-        return True
+    text = text.strip()
 
-    if CODE_PREFIX_RE.match(line):
-        return True
+    if not text:
+        return False
 
-    if ASSIGNMENT_RE.match(line):
-        return True
+    # Yalniz deyisenler ve simvollar
+    if is_placeholder_only(text):
+        return False
 
-    if FUNCTION_RE.match(line):
-        return True
+    # Sekil, audio ve diger fayl yolları
+    if is_asset_path(text):
+        return False
 
-    # Function calls and code expressions
-    if re.match(r'^\s*[A-Za-z_]\w*\s*\(', line):
-        return True
+    # Texniki adlar
+    if is_technical_name(text):
+        return False
 
-    # Block declarations
-    if stripped.endswith(":"):
-        return True
+    # RenPy kodu
+    if text in ('return ""', 'return'):
+        return False
 
-    return False
+    if not has_letters(text):
+        return False
+
+    return True
 
 
-def make_item(
-    relative_path,
-    line_number,
-    speaker,
-    original,
-    item_type
-):
-    if original is None:
-        return None
+# =========================================================
+# TRANSLATION ITEM
+# =========================================================
 
-    if not original.strip():
-        return None
+def make_item(file_path, line_number, speaker, original, text_type):
 
-    if is_asset_text(original):
+    original = original.strip()
+
+    if not is_translatable_text(original):
         return None
 
     return {
-        "file": relative_path,
+        "file": file_path.replace("\\", "/"),
         "line": line_number,
-        "speaker": speaker or "",
+        "speaker": speaker,
         "original": original,
-        "translated": "",
-        "type": item_type
+        "translated": original,
+        "type": text_type
     }
 
 
-def analyze_file(file_path, relative_path):
+# =========================================================
+# SCREEN TEXT EXTRACTION
+# =========================================================
+
+def extract_screen_text(line):
+
+    match = SCREEN_LINE_RE.match(line)
+
+    if not match:
+        return None
+
+    rest = match.group("rest").strip()
+
+    # text _("Hello") formasini de destekle
+    if rest.startswith("_("):
+        start = rest.find("(") + 1
+        rest = rest[start:].lstrip()
+
+    string_match = STRING_LITERAL_RE.match(rest)
+
+    if not string_match:
+        return None
+
+    literal = string_match.group("literal")
+
+    return decode_text(literal)
+
+
+# =========================================================
+# FILE ANALYZER
+# =========================================================
+
+def analyze_file(file_path, source_folder):
 
     results = []
 
-    menu_indent = None
-    skip_block_indent = None
-
-    with open(
+    relative_path = os.path.relpath(
         file_path,
-        "r",
-        encoding="utf-8-sig"
-    ) as f:
-        lines = f.readlines()
+        source_folder
+    ).replace("\\", "/")
 
-    for line_number, line in enumerate(lines, 1):
+    try:
+        with open(
+            file_path,
+            "r",
+            encoding="utf-8-sig",
+            errors="replace"
+        ) as file:
+            lines = file.readlines()
 
-        if not line.strip():
-            continue
+        screen_indent = None
+        menu_indent = None
+        skip_indent = None
 
-        if line.lstrip().startswith("#"):
-            continue
+        for index, line in enumerate(lines):
 
-        indent = get_indent(line)
+            line_number = index + 1
+            stripped = line.strip()
 
-        # Skip contents of code/image blocks
-        if skip_block_indent is not None:
-
-            if indent > skip_block_indent:
+            if not stripped:
                 continue
 
-            skip_block_indent = None
+            if stripped.startswith("#"):
+                continue
 
-        if SKIP_BLOCK_RE.match(line):
-            skip_block_indent = indent
-            continue
+            indent = get_indent(line)
 
-        # Detect menu block
-        if re.match(r'^\s*menu\s*:', line):
-            menu_indent = indent
-            continue
+            # ---------------------------------------------
+            # SKIP BLOCK CONTROL
+            # ---------------------------------------------
 
-        # Exit menu block
-        if menu_indent is not None and indent <= menu_indent:
-            menu_indent = None
+            if skip_indent is not None:
 
-        # Extract menu options
-        if menu_indent is not None and indent > menu_indent:
+                if indent > skip_indent:
+                    continue
 
-            match = MENU_RE.match(line)
+                skip_indent = None
 
-            if match:
+            skip_match = SKIP_BLOCK_RE.match(line)
 
-                original = decode_text(
-                    match.group("text")
-                )
+            if skip_match:
+                skip_indent = indent
+                continue
 
-                item = make_item(
-                    relative_path,
-                    line_number,
-                    "",
-                    original,
-                    "menu"
-                )
+            # ---------------------------------------------
+            # SCREEN BLOCK CONTROL
+            # ---------------------------------------------
 
-                if item:
-                    results.append(item)
+            if screen_indent is not None:
+
+                if indent <= screen_indent:
+                    screen_indent = None
+
+            if SCREEN_RE.match(line):
+                screen_indent = indent
+                continue
+
+            # ---------------------------------------------
+            # SCREEN TEXT
+            # ---------------------------------------------
+
+            if screen_indent is not None:
+
+                screen_text = extract_screen_text(line)
+
+                if screen_text is not None:
+
+                    item = make_item(
+                        relative_path,
+                        line_number,
+                        "",
+                        screen_text,
+                        "screen_text"
+                    )
+
+                    if item:
+                        results.append(item)
 
                 continue
 
-        # Extract screen text
-        match = SCREEN_RE.match(line)
+            # ---------------------------------------------
+            # MENU BLOCK CONTROL
+            # ---------------------------------------------
 
-        if match:
+            if menu_indent is not None:
 
-            original = decode_text(
-                match.group("text")
-            )
+                if indent <= menu_indent:
+                    menu_indent = None
 
-            item = make_item(
-                relative_path,
-                line_number,
-                "",
-                original,
-                "screen_text"
-            )
+            if MENU_RE.match(line):
+                menu_indent = indent
+                continue
 
-            if item:
-                results.append(item)
+            # ---------------------------------------------
+            # IGNORE CODE LINES
+            # ---------------------------------------------
 
-            continue
+            if CODE_PREFIX_RE.match(line):
+                continue
 
-        # Ignore code statements
-        if is_code_line(line):
-            continue
+            # ---------------------------------------------
+            # DIALOGUE AND MENU EXTRACTION
+            # ---------------------------------------------
 
-        # Extract dialogue and narration
-        match = DIALOGUE_RE.match(line)
+            match = DIALOGUE_RE.match(line)
 
-        if match:
+            if not match:
+                continue
 
             speaker = match.group("speaker") or ""
 
@@ -303,101 +427,200 @@ def analyze_file(file_path, relative_path):
                 continue
 
             original = decode_text(
-                match.group("text")
+                match.group("literal")
             )
+
+            if menu_indent is not None:
+                text_type = "menu"
+            elif speaker:
+                text_type = "dialogue"
+            else:
+                text_type = "narration"
 
             item = make_item(
                 relative_path,
                 line_number,
                 speaker,
                 original,
-                "dialogue"
+                text_type
             )
 
             if item:
                 results.append(item)
 
+    except Exception:
+        raise
+
     return results
 
 
-def analyze_folder(input_folder, output_json):
+# =========================================================
+# FOLDER ANALYZER
+# =========================================================
 
-    if not os.path.isdir(input_folder):
-        raise FileNotFoundError(input_folder)
+def analyze_folder(source_folder, output_json=None):
 
-    translations = []
-    file_count = 0
+    all_translations = []
     errors = []
 
-    for root, dirs, files in os.walk(input_folder):
+    files_analyzed = 0
 
-        dirs.sort()
-        files.sort()
+    if not os.path.isdir(source_folder):
+        raise FileNotFoundError(
+            "Source folder not found: " + source_folder
+        )
+
+    for root, dirs, files in os.walk(source_folder):
+
+        # Gereksiz qovluqlari kec
+        dirs[:] = [
+            directory for directory in dirs
+            if directory not in (
+                "__pycache__",
+                ".git",
+                ".idea"
+            )
+        ]
 
         for filename in files:
 
             if not filename.lower().endswith(".rpy"):
                 continue
 
-            path = os.path.join(root, filename)
-
-            relative = os.path.relpath(
-                path,
-                input_folder
-            )
+            file_path = os.path.join(root, filename)
 
             try:
 
-                file_results = analyze_file(
-                    path,
-                    relative
+                extracted = analyze_file(
+                    file_path,
+                    source_folder
                 )
 
-                translations.extend(file_results)
-                file_count += 1
+                all_translations.extend(extracted)
+                files_analyzed += 1
 
             except Exception as error:
 
                 errors.append({
-                    "file": relative,
-                    "error": str(error)
+                    "file": os.path.relpath(
+                        file_path,
+                        source_folder
+                    ).replace("\\", "/"),
+                    "error": str(error),
+                    "traceback": traceback.format_exc()
                 })
 
-    # Assign unique IDs
-    for index, item in enumerate(translations, 1):
+    # ---------------------------------------------
+    # DUPLICATE FILTER
+    # ---------------------------------------------
+
+    unique_translations = []
+    seen = set()
+
+    for item in all_translations:
+
+        key = (
+            item["file"],
+            item["line"],
+            item["original"],
+            item["type"]
+        )
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+        unique_translations.append(item)
+
+    # ---------------------------------------------
+    # ADD IDS
+    # ---------------------------------------------
+
+    for index, item in enumerate(
+        unique_translations,
+        start=1
+    ):
         item["id"] = index
 
-    output = {
-        "version": 1,
+    # ---------------------------------------------
+    # JSON RESULT
+    # ---------------------------------------------
+
+    result = {
+        "version": VERSION,
         "source_folder": os.path.basename(
-            os.path.normpath(input_folder)
+            os.path.normpath(source_folder)
         ),
-        "files_analyzed": file_count,
-        "total_texts": len(translations),
+        "files_analyzed": files_analyzed,
+        "total_texts": len(unique_translations),
         "errors": errors,
-        "translations": translations
+        "translations": unique_translations
     }
 
-    output_dir = os.path.dirname(output_json)
+    # ---------------------------------------------
+    # SAVE JSON
+    # ---------------------------------------------
 
-    if output_dir:
-        os.makedirs(output_dir, exist_ok=True)
+    if output_json is None:
+        output_json = os.path.join(
+            source_folder,
+            "translation_data.json"
+        )
+
+    output_directory = os.path.dirname(output_json)
+
+    if output_directory:
+        os.makedirs(
+            output_directory,
+            exist_ok=True
+        )
 
     with open(
         output_json,
         "w",
         encoding="utf-8"
-    ) as f:
+    ) as file:
 
         json.dump(
-            output,
-            f,
+            result,
+            file,
             ensure_ascii=False,
             indent=2
         )
 
-    return {
-        "files_analyzed": file_count,
-        "total_texts": len(translations),
-        "output": output_json
-    }
+    print("JSON ANALIZI TAMAMLANDI")
+    print("----------------------------")
+    print("Analiz edilen RPY dosyalari:", files_analyzed)
+    print("Tapilan metinler:", len(unique_translations))
+    print("Xetalar:", len(errors))
+    print("JSON fayli:", output_json)
+
+    return result
+
+
+# =========================================================
+# COMMAND LINE SUPPORT
+# =========================================================
+
+if __name__ == "__main__":
+
+    if len(sys.argv) < 2:
+
+        print(
+            "Istifade: python rpy_analyzer.py "
+            "SOURCE_FOLDER [OUTPUT_JSON]"
+        )
+
+        sys.exit(1)
+
+    source_folder = sys.argv[1]
+
+    output_json = None
+
+    if len(sys.argv) >= 3:
+        output_json = sys.argv[2]
+
+    analyze_folder(
+        source_folder,
+        output_json
+    )
