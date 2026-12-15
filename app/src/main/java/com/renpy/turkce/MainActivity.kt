@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chaquo.python.Python
@@ -95,6 +96,14 @@ fun RenPyApp() {
         mutableStateOf("")
     }
 
+    var translationInfo by remember {
+        mutableStateOf("")
+    }
+
+    var geminiApiKey by remember {
+        mutableStateOf("")
+    }
+
     var showFileContent by remember {
         mutableStateOf(false)
     }
@@ -111,12 +120,13 @@ fun RenPyApp() {
             selectedFile = null
             fileContent = ""
             showFileContent = false
+
             analysisInfo = ""
             decompileInfo = ""
             jsonInfo = ""
+            translationInfo = ""
 
             scope.launch {
-
                 try {
 
                     val result = extractArchive(context, uri)
@@ -158,6 +168,7 @@ fun RenPyApp() {
         loading = true
         decompileInfo = ""
         jsonInfo = ""
+        translationInfo = ""
 
         scope.launch {
 
@@ -189,21 +200,14 @@ fun RenPyApp() {
 
                     Log.d("RENpy_DEBUG", pythonResult)
 
-                    val generatedFiles = output.walkTopDown()
+                    val generated = output.walkTopDown()
                         .filter {
                             it.isFile &&
-                            it.extension.equals(
-                                "rpy",
-                                ignoreCase = true
-                            )
+                            it.extension.equals("rpy", true)
                         }
                         .toList()
 
-                    Triple(
-                        pythonResult,
-                        generatedFiles,
-                        output
-                    )
+                    Pair(pythonResult, generated)
                 }
 
                 extractedFiles = (
@@ -213,7 +217,7 @@ fun RenPyApp() {
                 }
 
                 decompileInfo = """
-                    PYTHON NƏTİCƏSİ:
+                    DEKOMPİLYASİYA NƏTİCƏSİ
 
                     ${result.first}
 
@@ -225,7 +229,7 @@ fun RenPyApp() {
             } catch (e: Exception) {
 
                 decompileInfo = Log.getStackTraceString(e)
-                status = "Python xətası: ${e.message}"
+                status = "Dekom­pilyasiya xətası: ${e.message}"
 
             } finally {
                 loading = false
@@ -245,17 +249,18 @@ fun RenPyApp() {
         val rpyFiles = inputFolder.walkTopDown()
             .filter {
                 it.isFile &&
-                it.extension.equals("rpy", ignoreCase = true)
+                it.extension.equals("rpy", true)
             }
             .toList()
 
         if (rpyFiles.isEmpty()) {
-            status = "Analiz üçün RPY faylı tapılmadı. Əvvəl dekompilyasiya et."
+            status = "Əvvəl RPYC dekompilyasiyasını et."
             return
         }
 
         loading = true
         jsonInfo = ""
+        translationInfo = ""
 
         scope.launch {
 
@@ -266,7 +271,7 @@ fun RenPyApp() {
                     val python = Python.getInstance()
                     val module = python.getModule("rpy_analyzer")
 
-                    val outputJson = File(
+                    val output = File(
                         context.cacheDir,
                         "translation.json"
                     )
@@ -274,29 +279,24 @@ fun RenPyApp() {
                     val response = module.callAttr(
                         "analyze_folder",
                         inputFolder.absolutePath,
-                        outputJson.absolutePath
+                        output.absolutePath
                     )
 
-                    val filesCount = response
+                    val files = response
                         .callAttr("get", "files_analyzed")
                         .toString()
 
-                    val textsCount = response
+                    val texts = response
                         .callAttr("get", "total_texts")
                         .toString()
 
-                    Triple(
-                        filesCount,
-                        textsCount,
-                        outputJson
-                    )
+                    Triple(files, texts, output)
                 }
 
                 jsonInfo = """
                     JSON ANALİZİ TAMAMLANDI
 
                     Analiz edilən RPY faylları: ${result.first}
-
                     Tapılan mətnlər: ${result.second}
 
                     JSON faylı:
@@ -308,7 +308,7 @@ fun RenPyApp() {
             } catch (e: Exception) {
 
                 jsonInfo = Log.getStackTraceString(e)
-                status = "JSON analiz xətası: ${e.message}"
+                status = "JSON xətası: ${e.message}"
 
             } finally {
                 loading = false
@@ -316,7 +316,125 @@ fun RenPyApp() {
         }
     }
 
-    // FAYL AÇMA
+    // GEMINI TƏRCÜMƏ
+
+    fun startGeminiTranslation() {
+
+        if (geminiApiKey.isBlank()) {
+            status = "Gemini API açarı daxil edilməyib."
+            return
+        }
+
+        val input = File(
+            context.cacheDir,
+            "translation.json"
+        )
+
+        if (!input.exists()) {
+            status = "Əvvəl JSON analizi apar."
+            return
+        }
+
+        loading = true
+        translationInfo = ""
+
+        scope.launch {
+
+            try {
+
+                val result = withContext(Dispatchers.IO) {
+
+                    val output = File(
+                        context.cacheDir,
+                        "translation_translated.json"
+                    )
+
+                    val python = Python.getInstance()
+
+                    val module = python.getModule(
+                        "gemini_translator"
+                    )
+
+                    val response = module.callAttr(
+                        "translate_file",
+                        input.absolutePath,
+                        output.absolutePath,
+                        geminiApiKey.trim()
+                    )
+
+                    val success = response
+                        .callAttr("get", "success")
+                        .toBoolean()
+
+                    val completed = response
+                        .callAttr("get", "completed")
+                        .toString()
+
+                    val total = response
+                        .callAttr("get", "total")
+                        .toString()
+
+                    val error = response
+                        .callAttr("get", "error")
+                        .toString()
+
+                    TranslationResult(
+                        success,
+                        completed,
+                        total,
+                        error,
+                        output
+                    )
+                }
+
+                translationInfo = if (result.success) {
+
+                    """
+                    TƏRCÜMƏ TAMAMLANDI
+
+                    Dil: Türkçe
+
+                    Tərcümə edilən mətnlər:
+                    ${result.completed} / ${result.total}
+
+                    Nəticə faylı:
+                    ${result.output.absolutePath}
+                    """.trimIndent()
+
+                } else {
+
+                    """
+                    TƏRCÜMƏ DAYANDI
+
+                    Tamamlanan:
+                    ${result.completed} / ${result.total}
+
+                    Xəta:
+                    ${result.error}
+
+                    Saxlanılan fayl:
+                    ${result.output.absolutePath}
+                    """.trimIndent()
+                }
+
+                status = if (result.success) {
+                    "Türk dilinə tərcümə tamamlandı."
+                } else {
+                    "Tərcümə yarımçıq qaldı."
+                }
+
+            } catch (e: Exception) {
+
+                translationInfo = Log.getStackTraceString(e)
+                status = "Gemini xətası: ${e.message}"
+
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    // FAYL OXUMA
 
     fun openFile(file: File) {
 
@@ -352,7 +470,7 @@ fun RenPyApp() {
         fileContent = ""
     }
 
-    // İSTİFADƏÇİ İNTERFEYSİ
+    // İNTERFEYS
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -406,12 +524,57 @@ fun RenPyApp() {
                     startTextAnalysis()
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !loading && extractedFiles.any {
-                    it.isFile &&
-                    it.extension.equals("rpy", ignoreCase = true)
-                }
+                enabled = !loading &&
+                    File(
+                        context.cacheDir,
+                        "renpy_decompiled"
+                    ).exists()
             ) {
                 Text("MƏTNLƏRİ JSON-A ÇIXAR")
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            HorizontalDivider(color = Color.DarkGray)
+
+            Text(
+                "GEMINI API TƏRCÜMƏ",
+                color = Color.White,
+                fontSize = 16.sp
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            OutlinedTextField(
+                value = geminiApiKey,
+                onValueChange = {
+                    geminiApiKey = it
+                },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation =
+                    PasswordVisualTransformation(),
+                label = {
+                    Text("Gemini API açarı")
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = Color(0xFF448AFF),
+                    unfocusedBorderColor = Color.Gray
+                )
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Button(
+                onClick = {
+                    startGeminiTranslation()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !loading && jsonInfo.isNotEmpty()
+            ) {
+                Text("GEMINI İLƏ TÜRK DİLİNƏ TƏRCÜMƏ ET")
             }
 
             Spacer(Modifier.height(8.dp))
@@ -446,14 +609,12 @@ fun RenPyApp() {
                         Text(
                             analysisInfo,
                             color = Color.White,
-                            fontSize = 13.sp
+                            fontSize = 12.sp
                         )
                     }
 
                     if (decompileInfo.isNotEmpty()) {
-
                         Spacer(Modifier.height(8.dp))
-
                         Text(
                             decompileInfo,
                             color = Color(0xFFFFD180),
@@ -462,11 +623,18 @@ fun RenPyApp() {
                     }
 
                     if (jsonInfo.isNotEmpty()) {
-
                         Spacer(Modifier.height(8.dp))
-
                         Text(
                             jsonInfo,
+                            color = Color(0xFF80CBC4),
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    if (translationInfo.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            translationInfo,
                             color = Color(0xFF80CBC4),
                             fontSize = 12.sp
                         )
@@ -530,7 +698,8 @@ fun RenPyApp() {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement =
+                        Arrangement.SpaceBetween
                 ) {
 
                     Text(
@@ -543,7 +712,6 @@ fun RenPyApp() {
                         "GERİ",
                         color = Color(0xFF80CBC4),
                         modifier = Modifier.clickable {
-
                             showFileContent = false
                             selectedFile = null
                             fileContent = ""
@@ -583,7 +751,15 @@ fun RenPyApp() {
     }
 }
 
-// ZIP / APK ARXİVİNİ ÇIXARMA
+data class TranslationResult(
+    val success: Boolean,
+    val completed: String,
+    val total: String,
+    val error: String,
+    val output: File
+)
+
+// ZIP / APK ÇIXARMA
 
 suspend fun extractArchive(
     context: android.content.Context,
@@ -689,6 +865,10 @@ suspend fun extractArchive(
                             "rpyc", "rpymc" -> {
                                 rpycCount++
                                 rpycFiles.add(outputFile)
+                            }
+
+                            "rpa" -> {
+                                rpaCount++
                             }
 
                             else -> {
