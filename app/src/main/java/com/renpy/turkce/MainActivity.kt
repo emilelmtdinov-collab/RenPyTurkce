@@ -39,6 +39,14 @@ data class ExtractResult(
     val totalCount: Int
 )
 
+data class TranslationResult(
+    val success: Boolean,
+    val completed: String,
+    val total: String,
+    val error: String,
+    val output: File
+)
+
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,6 +115,8 @@ fun RenPyApp() {
     var showFileContent by remember {
         mutableStateOf(false)
     }
+
+    // ZIP / APK SEÇİMİ
 
     val archivePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -282,13 +292,18 @@ fun RenPyApp() {
                         output.absolutePath
                     )
 
-                    val files = response
-                        .callAttr("get", "files_analyzed")
-                        .toString()
+                    val filesValue = response.callAttr(
+                        "get",
+                        "files_analyzed"
+                    )
 
-                    val texts = response
-                        .callAttr("get", "total_texts")
-                        .toString()
+                    val textsValue = response.callAttr(
+                        "get",
+                        "total_texts"
+                    )
+
+                    val files = filesValue?.toString() ?: "0"
+                    val texts = textsValue?.toString() ?: "0"
 
                     Triple(files, texts, output)
                 }
@@ -355,35 +370,53 @@ fun RenPyApp() {
                         "gemini_translator"
                     )
 
+                    // Python funksiyasının düzgün çağırılması:
+                    // translate(api_key, cache_dir)
+
                     val response = module.callAttr(
-                        "translate_file",
-                        input.absolutePath,
-                        output.absolutePath,
-                        geminiApiKey.trim()
+                        "translate",
+                        geminiApiKey.trim(),
+                        context.cacheDir.absolutePath
                     )
 
-                    val success = response
-                        .callAttr("get", "success")
-                        .toBoolean()
+                    if (response == null) {
+                        throw Exception(
+                            "Python boş cavab qaytardı."
+                        )
+                    }
 
-                    val completed = response
-                        .callAttr("get", "completed")
-                        .toString()
+                    fun readPythonValue(key: String): String {
 
-                    val total = response
-                        .callAttr("get", "total")
-                        .toString()
+                        val value = response.callAttr(
+                            "get",
+                            key
+                        )
 
-                    val error = response
-                        .callAttr("get", "error")
-                        .toString()
+                        return value?.toString()
+                            ?.takeUnless { it == "None" }
+                            ?: ""
+                    }
+
+                    val success = readPythonValue("success")
+                        .equals("True", ignoreCase = true)
+
+                    val completed = readPythonValue("completed")
+                        .ifBlank { "0" }
+
+                    val total = readPythonValue("total")
+                        .ifBlank { "0" }
+
+                    val error = readPythonValue("error")
+                        .ifBlank {
+                            "Naməlum Gemini xətası"
+                        }
 
                     TranslationResult(
-                        success,
-                        completed,
-                        total,
-                        error,
-                        output
+                        success = success,
+                        completed = completed,
+                        total = total,
+                        error = error,
+                        output = output
                     )
                 }
 
@@ -750,14 +783,6 @@ fun RenPyApp() {
         }
     }
 }
-
-data class TranslationResult(
-    val success: Boolean,
-    val completed: String,
-    val total: String,
-    val error: String,
-    val output: File
-)
 
 // ZIP / APK ÇIXARMA
 
