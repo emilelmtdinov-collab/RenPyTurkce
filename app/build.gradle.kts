@@ -58,6 +58,9 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+    implementation("com.google.mlkit:translate:17.0.3")
 
     implementation("org.apache.commons:commons-compress:1.27.1")
 
