@@ -567,6 +567,32 @@ fun RenPyApp() {
                 Text("OFFLINE TÜRK DİLİNƏ TƏRCÜMƏ ET")
             }
 
+            // YENİ: TƏRCÜMƏNİ GÖSTƏR
+
+            Spacer(Modifier.height(6.dp))
+
+            Button(
+                onClick = {
+                    val translatedFile = File(
+                        context.cacheDir,
+                        "translation_translated.json"
+                    )
+
+                    if (translatedFile.exists()) {
+                        openFile(translatedFile)
+                    } else {
+                        status = "Tərcümə faylı tapılmadı."
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !loading && File(
+                    context.cacheDir,
+                    "translation_translated.json"
+                ).exists()
+            ) {
+                Text("TƏRCÜMƏNİ GÖSTƏR")
+            }
+
             if (translationTotal > 0) {
 
                 Spacer(Modifier.height(6.dp))
