@@ -4,127 +4,79 @@ import re
 import json
 import ast
 
-# Python string formatında yazılmış mətnləri tanıyır.
-STRING = r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+
+# Ren'Py string format
+STRING = r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\' '
+
 STRING = STRING.rstrip()
 
-# Ren'Py dialoq sətri.
+
+# Dialogue: speaker "text" or standalone narration "text"
 DIALOGUE_RE = re.compile(
     r'^\s*(?:(?P<speaker>[A-Za-z_]\w*)\s+)?'
     r'(?P<text>' + STRING + r')\s*(?:#.*)?$'
 )
 
-# Menu seçimləri.
+# Menu options
 MENU_RE = re.compile(
     r'^\s*(?P<text>' + STRING + r')\s*:\s*(?:#.*)?$'
 )
 
-# Ekranda görünən mətnlər.
+# Screen text
 SCREEN_RE = re.compile(
     r'^\s*(?P<kind>textbutton|text)\s+'
     r'(?P<text>' + STRING + r')'
 )
 
-# Kod və dinamik ifadə göstəriciləri.
-CODE_PREFIXES = (
-    "define ",
-    "default ",
-    "init:",
-    "init ",
-    "python:",
-    "python ",
-    "layeredimage ",
-    "image ",
-    "transform ",
-    "screen ",
-    "label ",
-    "style ",
-    "class ",
-    "def ",
-    "return ",
-    "if ",
-    "elif ",
-    "else:",
-    "for ",
-    "while ",
-    "import ",
-    "from ",
-    "pass",
-    "jump ",
-    "call ",
-    "scene ",
-    "show ",
-    "hide ",
-    "play ",
-    "stop ",
-    "queue ",
-    "voice ",
-    "with ",
-    "pause",
-    "window ",
-    "camera ",
-    "key ",
-    "action ",
-    "add ",
-    "on ",
-    "use ",
-    "has ",
-    "vbox:",
-    "hbox:",
-    "grid ",
-    "vpgrid ",
-    "frame:",
-    "text ",
-    "textbutton ",
-    "button:",
-    "input ",
-    "imagebutton ",
-    "imagemap ",
-    "bar ",
-    "slider ",
-    "hotspot ",
-    "hotbar ",
-    "timer ",
-    "viewport ",
-    "fixed:",
-    "side ",
-    "at ",
-    "as ",
-    "zorder ",
-    "id ",
-    "modal ",
-    "tag ",
-    "variant ",
-    "sensitive ",
-    "focus_mask ",
-    "xpos ",
-    "ypos ",
-    "xalign ",
-    "yalign ",
-    "xsize ",
-    "ysize ",
-    "zoom ",
-    "rotate ",
-    "alpha ",
-    "color ",
-    "size ",
-    "font ",
-    "spacing ",
-    "padding ",
-    "margin ",
-    "align ",
-    "anchor ",
-    "offset ",
-    "crop ",
-    "fit ",
-    "xzoom ",
-    "yzoom ",
+# Blocks whose contents are code or image definitions,
+# not dialogue.
+SKIP_BLOCK_RE = re.compile(
+    r'^\s*(?:'
+    r'(?:init\s+)?python\b.*:|'
+    r'layeredimage\b.*:|'
+    r'transform\b.*:|'
+    r'style\b.*:'
+    r')'
 )
 
-# Dinamik Ren'Py ifadələri.
-DYNAMIC_PATTERN = re.compile(
-    r'\[[^\]]+\]'
+# Ren'Py / Python code statements
+CODE_PREFIX_RE = re.compile(
+    r'^\s*(?:'
+    r'define|default|image|return|'
+    r'init|python|label|'
+    r'layeredimage|transform|style|'
+    r'attribute|group|always|'
+    r'zoom|xalign|yalign| xpos|ypos|'
+    r'if|elif|else|for|while|'
+    r'import|from|class|pass|'
+    r'with|play|stop|queue|scene|show|hide|'
+    r'call|jump|pause|window|'
+    r'add|use|viewport|vbox|hbox|'
+    r'grid|frame|bar|imagebutton|'
+    r'key|timer|on|action|'
+    r'python_callback|'
+    r')\b'
 )
+
+# Assignment or function definition
+ASSIGNMENT_RE = re.compile(
+    r'^\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s*='
+)
+
+FUNCTION_RE = re.compile(
+    r'^\s*(?:[A-Za-z_]\w*\s+)?'
+    r'def\s+[A-Za-z_]\w*\s*\('
+)
+
+# Keywords that must never be treated as dialogue speakers
+INVALID_SPEAKERS = {
+    "return", "define", "default", "image",
+    "init", "python", "label", "if", "else",
+    "elif", "for", "while", "pass", "class",
+    "from", "import", "transform", "layeredimage",
+    "attribute", "group", "always", "zoom"
+}
+
 
 def decode_text(value):
     try:
@@ -139,39 +91,35 @@ def get_indent(line):
 
 
 def is_code_line(line):
-
     stripped = line.strip()
 
     if not stripped:
         return True
 
-    lower = stripped.lower()
-
-    for prefix in CODE_PREFIXES:
-        if lower.startswith(prefix):
-            return True
-
-    # Dinamik şəkil və dəyişən ifadələri.
-    if DYNAMIC_PATTERN.search(stripped):
+    if stripped.startswith("#"):
         return True
 
-    # Python və Ren'Py blokları.
+    if CODE_PREFIX_RE.match(line):
+        return True
+
+    if ASSIGNMENT_RE.match(line):
+        return True
+
+    if FUNCTION_RE.match(line):
+        return True
+
+    # Python-style function call or code expression
+    if re.match(r'^\s*[A-Za-z_]\w*\s*\(', line):
+        return True
+
+    # Block declarations
     if stripped.endswith(":"):
-        return True
-
-    # Kod funksiyası çağırışları.
-    if re.match(r'^[A-Za-z_]\w*\s*\(', stripped):
-        return True
-
-    # Dəyişən təyin edilməsi.
-    if re.match(r'^[A-Za-z_]\w*\s*=', stripped):
         return True
 
     return False
 
 
-def make_item(relative_path, line_number, speaker, original, text_type):
-
+def make_item(relative_path, line_number, speaker, original, item_type):
     if original is None:
         return None
 
@@ -181,49 +129,54 @@ def make_item(relative_path, line_number, speaker, original, text_type):
     return {
         "file": relative_path,
         "line": line_number,
-        "speaker": speaker,
+        "speaker": speaker or "",
         "original": original,
         "translated": "",
-        "type": text_type
+        "type": item_type
     }
 
 
 def analyze_file(file_path, relative_path):
-
     results = []
-    menu_indent = None
 
-    with open(
-        file_path,
-        "r",
-        encoding="utf-8-sig"
-    ) as f:
+    menu_indent = None
+    skip_block_indent = None
+
+    with open(file_path, "r", encoding="utf-8-sig") as f:
         lines = f.readlines()
 
     for line_number, line in enumerate(lines, 1):
-
-        stripped = line.strip()
-
-        if not stripped:
+        if not line.strip():
             continue
 
-        if stripped.startswith("#"):
+        if line.lstrip().startswith("#"):
             continue
 
         indent = get_indent(line)
 
-        # Menu blokunun başlanması.
-        if re.match(r"^\s*menu\s*:", line):
+        # Handle an active code/image block.
+        if skip_block_indent is not None:
+            if indent > skip_block_indent:
+                continue
+            else:
+                skip_block_indent = None
+
+        # Start skipping Python, layeredimage, transform or style blocks.
+        if SKIP_BLOCK_RE.match(line):
+            skip_block_indent = indent
+            continue
+
+        # Detect menu block.
+        if re.match(r'^\s*menu\s*:', line):
             menu_indent = indent
             continue
 
-        # Menu blokundan çıxış.
+        # Leave menu block when indentation returns.
         if menu_indent is not None and indent <= menu_indent:
             menu_indent = None
 
-        # Menu seçimləri.
+        # Extract menu options.
         if menu_indent is not None and indent > menu_indent:
-
             match = MENU_RE.match(line)
 
             if match:
@@ -242,14 +195,11 @@ def analyze_file(file_path, relative_path):
 
                 continue
 
-        # Ekran mətnləri.
-        screen_match = SCREEN_RE.match(line)
+        # Extract screen text before general code filtering.
+        match = SCREEN_RE.match(line)
 
-        if screen_match:
-
-            original = decode_text(
-                screen_match.group("text")
-            )
+        if match:
+            original = decode_text(match.group("text"))
 
             item = make_item(
                 relative_path,
@@ -264,23 +214,25 @@ def analyze_file(file_path, relative_path):
 
             continue
 
-        # Kod sətirlərini keç.
+        # Ignore known code statements.
         if is_code_line(line):
             continue
 
-        # Adi dialoqlar.
+        # Extract dialogue or narration.
         match = DIALOGUE_RE.match(line)
 
         if match:
+            speaker = match.group("speaker") or ""
 
-            original = decode_text(
-                match.group("text")
-            )
+            if speaker.lower() in INVALID_SPEAKERS:
+                continue
+
+            original = decode_text(match.group("text"))
 
             item = make_item(
                 relative_path,
                 line_number,
-                match.group("speaker") or "",
+                speaker,
                 original,
                 "dialogue"
             )
@@ -292,7 +244,6 @@ def analyze_file(file_path, relative_path):
 
 
 def analyze_folder(input_folder, output_json):
-
     if not os.path.isdir(input_folder):
         raise FileNotFoundError(input_folder)
 
@@ -301,38 +252,28 @@ def analyze_folder(input_folder, output_json):
     errors = []
 
     for root, dirs, files in os.walk(input_folder):
-
         dirs.sort()
         files.sort()
 
         for filename in files:
-
             if not filename.lower().endswith(".rpy"):
                 continue
 
             path = os.path.join(root, filename)
-
-            relative = os.path.relpath(
-                path,
-                input_folder
-            )
+            relative = os.path.relpath(path, input_folder)
 
             try:
-
-                translations.extend(
-                    analyze_file(path, relative)
-                )
-
+                file_results = analyze_file(path, relative)
+                translations.extend(file_results)
                 file_count += 1
 
             except Exception as error:
-
                 errors.append({
                     "file": relative,
                     "error": str(error)
                 })
 
-    # Unikal ID-lər.
+    # Assign unique IDs
     for index, item in enumerate(translations, 1):
         item["id"] = index
 
@@ -347,20 +288,12 @@ def analyze_folder(input_folder, output_json):
         "translations": translations
     }
 
-    output_directory = os.path.dirname(output_json)
+    output_dir = os.path.dirname(output_json)
 
-    if output_directory:
-        os.makedirs(
-            output_directory,
-            exist_ok=True
-        )
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
 
-    with open(
-        output_json,
-        "w",
-        encoding="utf-8"
-    ) as f:
-
+    with open(output_json, "w", encoding="utf-8") as f:
         json.dump(
             output,
             f,
