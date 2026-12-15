@@ -10,7 +10,6 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -39,9 +38,10 @@ class OfflineRenPyTranslator {
         }
     }
 
+    // Ren'Py və Python format dəyişənləri
     private val placeholderRegex = Regex(
-    """(\[[^\]]+\]|\{[^{}]+\}|%\([^)]+\)[a-zA-Z]|%[sdif])"""
-)
+        """(\[[^\]\r\n]*\]|\{[^{}\r\n]*\}|%\([^)]+\)[a-zA-Z]|%[sdif]|%%)"""
+    )
 
     private fun protectPlaceholders(
         text: String
@@ -49,9 +49,12 @@ class OfflineRenPyTranslator {
 
         val placeholders = mutableListOf<String>()
 
-        val protectedText = placeholderRegex.replace(text) {
-            val token = "ZXQPLACEHOLDER${placeholders.size}QXZ"
-            placeholders.add(it.value)
+        val protectedText = placeholderRegex.replace(text) { match ->
+
+            val token = "ZXQPH${placeholders.size}QXZ"
+
+            placeholders.add(match.value)
+
             token
         }
 
@@ -66,7 +69,8 @@ class OfflineRenPyTranslator {
         var result = text
 
         placeholders.forEachIndexed { index, original ->
-            val token = "ZXQPLACEHOLDER${index}QXZ"
+
+            val token = "ZXQPH${index}QXZ"
 
             if (!result.contains(token)) {
                 throw IllegalStateException(
@@ -88,6 +92,8 @@ class OfflineRenPyTranslator {
 
         val (protectedText, placeholders) =
             protectPlaceholders(original)
+
+        if (protectedText.isBlank()) return original
 
         val translated = withContext(Dispatchers.IO) {
             translator.translate(protectedText).await()
@@ -123,7 +129,8 @@ class OfflineRenPyTranslator {
 
             val total = translations.length()
 
-            val previousTranslations = loadPreviousTranslations(outputFile)
+            val previousTranslations =
+                loadPreviousTranslations(outputFile)
 
             var completed = 0
 
@@ -136,16 +143,32 @@ class OfflineRenPyTranslator {
 
                 if (original.isBlank()) {
                     completed++
+
                     withContext(Dispatchers.Main) {
                         onProgress(completed, total)
                     }
+
                     continue
                 }
 
-                val previous = previousTranslations.optString(id, "")
+                // Əvvəlki tərcüməni yoxla.
+                val previousItem =
+                    previousTranslations.optJSONObject(id)
 
-                if (previous.isNotBlank()) {
-                    item.put("translated", previous)
+                if (
+                    previousItem != null &&
+                    previousItem.optString("original") == original &&
+                    previousItem.optString("translated").isNotBlank() &&
+                    !previousItem.has("error")
+                ) {
+
+                    item.put(
+                        "translated",
+                        previousItem.optString("translated")
+                    )
+
+                    item.remove("error")
+
                     completed++
 
                     withContext(Dispatchers.Main) {
@@ -156,15 +179,13 @@ class OfflineRenPyTranslator {
                 }
 
                 try {
+
                     val translated = translateText(original)
 
                     item.put("translated", translated)
-                    previousTranslations.put(id, translated)
+                    item.remove("error")
 
-                    saveJson(
-                        root,
-                        outputFile
-                    )
+                    saveJson(root, outputFile)
 
                 } catch (e: Exception) {
 
@@ -175,7 +196,11 @@ class OfflineRenPyTranslator {
                     )
 
                     item.put("translated", original)
-                    item.put("error", e.message ?: "Tərcümə xətası")
+
+                    item.put(
+                        "error",
+                        e.message ?: "Tərcümə xətası"
+                    )
                 }
 
                 completed++
@@ -204,6 +229,7 @@ class OfflineRenPyTranslator {
         }
 
         return try {
+
             val root = JSONObject(
                 outputFile.readText(Charsets.UTF_8)
             )
@@ -214,12 +240,13 @@ class OfflineRenPyTranslator {
             val result = JSONObject()
 
             for (i in 0 until array.length()) {
-                val item = array.getJSONObject(i)
-                val id = item.optString("id", "")
-                val translated = item.optString("translated", "")
 
-                if (id.isNotBlank() && translated.isNotBlank()) {
-                    result.put(id, translated)
+                val item = array.getJSONObject(i)
+
+                val id = item.optString("id", "")
+
+                if (id.isNotBlank()) {
+                    result.put(id, item)
                 }
             }
 
