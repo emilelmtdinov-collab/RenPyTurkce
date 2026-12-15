@@ -1,56 +1,64 @@
 
 import json
 import os
-import re
+import time
 import urllib.request
 import urllib.error
-
+import socket
+import re
+import traceback
 
 MODEL = "gemini-3.8-flash"
 
+BATCH_SIZE = 5
+TIMEOUT = 120
+MAX_RETRIES = 3
+
 API_URL = (
-    "https://generativelanguage.googleapis.com/"
-    "v1beta/models/" + MODEL + ":generateContent"
+    "https://generativelanguage.googleapis.com/v1beta/models/"
+    + MODEL
+    + ":generateContent"
 )
 
-BATCH_SIZE = 20
+
+def extract_json(text):
+    text = text.strip()
+
+    text = re.sub(r"^```json\s*", "", text)
+    text = re.sub(r"^```\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+
+    return json.loads(text)
 
 
-def call_gemini(api_key, batch):
+def translate_batch(api_key, batch):
 
-    payload = {
-        "task": "translate",
-        "target_language": "Turkish",
-        "items": [
-            {
-                "id": item["id"],
-                "text": item["original"],
-                "type": item.get("type", "dialogue"),
-                "speaker": item.get("speaker", "")
-            }
-            for item in batch
-        ]
-    }
+    original_data = []
+
+    for item in batch:
+        original_data.append({
+            "id": item.get("id"),
+            "text": item.get("original", ""),
+            "type": item.get("type", "dialogue")
+        })
 
     prompt = """
-You are a professional video game translator.
+You are a professional Ren'Py visual novel translator.
 
-Translate all supplied Ren'Py game dialogue into natural Turkish.
+Translate the following texts from their original language
+into natural Turkish.
 
-Rules:
-1. Translate into Turkish, not Azerbaijani.
-2. Preserve the meaning and personality of each character.
-3. Keep names unchanged.
-4. Never translate variable names or code.
-5. Preserve placeholders such as [player_name], {name},
-   %(name)s and \\n.
-6. Preserve formatting symbols.
-7. Return every supplied ID exactly once.
-8. Do not add explanations.
-9. Do not omit any item.
-10. Return valid JSON only.
+IMPORTANT RULES:
+1. Translate ONLY the text.
+2. Preserve the original meaning.
+3. Preserve character names.
+4. Preserve placeholders such as [player_name], {i}, {b}, %(name)s.
+5. Preserve Ren'Py formatting tags.
+6. Do not translate programming commands.
+7. Do not add explanations.
+8. Return valid JSON only.
 
-Required output format:
+Required JSON format:
 {
   "translations": [
     {
@@ -60,32 +68,37 @@ Required output format:
   ]
 }
 
-Input:
-""" + json.dumps(payload, ensure_ascii=False)
+Texts:
+""" + json.dumps(
+        original_data,
+        ensure_ascii=False
+    )
 
-    request_data = {
+    payload = {
         "contents": [
             {
-                "role": "user",
                 "parts": [
-                    {"text": prompt}
+                    {
+                        "text": prompt
+                    }
                 ]
             }
         ],
         "generationConfig": {
             "temperature": 0.2,
-            "responseMimeType": "application/json"
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 8192
         }
     }
 
-    encoded = json.dumps(
-        request_data,
+    data = json.dumps(
+        payload,
         ensure_ascii=False
     ).encode("utf-8")
 
     request = urllib.request.Request(
         API_URL,
-        data=encoded,
+        data=data,
         headers={
             "Content-Type": "application/json",
             "x-goog-api-key": api_key
@@ -93,199 +106,192 @@ Input:
         method="POST"
     )
 
-    try:
-        with urllib.request.urlopen(
-            request,
-            timeout=120
-        ) as response:
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
-
-    except urllib.error.HTTPError as error:
-        message = error.read().decode(
-            "utf-8", errors="replace"
-        )
-        raise Exception(
-            "Gemini API HTTP xətası "
-            + str(error.code)
-            + ": "
-            + message[:1500]
-        )
-
-    except Exception as error:
-        raise Exception(
-            "Gemini bağlantı xətası: " + str(error)
-        )
-
-    try:
-        response_text = (
-            result["candidates"][0]
-            ["content"]["parts"][0]["text"]
-        )
-
-        response_text = response_text.strip()
-
-        response_text = re.sub(
-            r"^```(?:json)?\s*",
-            "",
-            response_text
-        )
-
-        response_text = re.sub(
-            r"\s*```$",
-            "",
-            response_text
-        )
-
-        parsed = json.loads(response_text)
-
-        return parsed["translations"]
-
-    except Exception as error:
-        raise Exception(
-            "Gemini cavabı JSON formatında oxunmadı: "
-            + str(error)
-        )
-
-
-def save_json(data, output_path):
-
-    temporary_path = output_path + ".tmp"
-
-    with open(
-        temporary_path,
-        "w",
-        encoding="utf-8"
-    ) as file:
-        json.dump(
-            data,
-            file,
-            ensure_ascii=False,
-            indent=2
-        )
-
-    os.replace(
-        temporary_path,
-        output_path
-    )
-
-
-def translate_file(
-    input_path,
-    output_path,
-    api_key
-):
-
-    if not api_key or not api_key.strip():
-        raise ValueError("Gemini API açarı daxil edilməyib.")
-
-    if not os.path.isfile(input_path):
-        raise FileNotFoundError(
-            "translation.json tapılmadı."
-        )
-
-    with open(
-        input_path,
-        "r",
-        encoding="utf-8"
-    ) as file:
-        data = json.load(file)
-
-    translations = data.get("translations", [])
-
-    total = len(translations)
-
-    if total == 0:
-        raise ValueError("Tərcümə ediləcək mətn yoxdur.")
-
-    completed = 0
-    failed_batches = []
-
-    # Əvvəlki tərcümələr varsa, onları saxla.
-    for start in range(0, total, BATCH_SIZE):
-
-        batch = translations[
-            start:start + BATCH_SIZE
-        ]
-
-        pending = [
-            item for item in batch
-            if not item.get("translated", "").strip()
-        ]
-
-        if not pending:
-            completed += len(batch)
-            continue
+    for attempt in range(MAX_RETRIES):
 
         try:
-            translated_items = call_gemini(
-                api_key,
-                pending
+            with urllib.request.urlopen(
+                request,
+                timeout=TIMEOUT
+            ) as response:
+
+                result = json.loads(
+                    response.read().decode("utf-8")
+                )
+
+            candidates = result.get("candidates", [])
+
+            if not candidates:
+                raise Exception(
+                    "Gemini cavab qaytarmadı."
+                )
+
+            parts = candidates[0].get(
+                "content", {}
+            ).get("parts", [])
+
+            if not parts:
+                raise Exception(
+                    "Gemini cavabında mətn yoxdur."
+                )
+
+            response_text = parts[0].get("text", "")
+
+            return extract_json(response_text)
+
+        except urllib.error.HTTPError as e:
+
+            error_body = e.read().decode(
+                "utf-8",
+                errors="replace"
             )
 
-            translated_map = {}
+            if e.code == 429 or e.code >= 500:
+                if attempt < MAX_RETRIES - 1:
+                    time.sleep(3 * (attempt + 1))
+                    continue
 
-            for item in translated_items:
-                translated_map[str(item["id"])] = (
-                    item.get("translated", "")
-                )
+            raise Exception(
+                "HTTP xətası "
+                + str(e.code)
+                + ": "
+                + error_body[:1000]
+            )
 
-            for item in pending:
+        except (
+            TimeoutError,
+            socket.timeout,
+            urllib.error.URLError
+        ) as e:
 
-                translated = translated_map.get(
-                    str(item["id"])
-                )
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(3 * (attempt + 1))
+                continue
 
-                if not isinstance(translated, str):
-                    raise ValueError(
-                        "ID üçün tərcümə tapılmadı: "
-                        + str(item["id"])
-                    )
+            raise Exception(
+                "Bağlantı vaxtı bitdi: " + str(e)
+            )
 
-                if not translated.strip():
-                    raise ValueError(
-                        "Boş tərcümə: "
-                        + str(item["id"])
-                    )
+        except Exception:
+            raise
 
-            for item in pending:
-                item["translated"] = translated_map[
-                    str(item["id"])
-                ]
+    raise Exception("Tərcümə uğursuz oldu.")
 
-        except Exception as error:
 
-            failed_batches.append({
-                "start": start,
-                "error": str(error)
-            })
+def translate_file(api_key, input_path, output_path):
 
-            # Uğurlu əvvəlki qrupları saxla.
-            save_json(data, output_path)
+    if not api_key:
+        return {
+            "success": False,
+            "error": "Gemini API açarı daxil edilməyib."
+        }
 
+    if not os.path.exists(input_path):
+        return {
+            "success": False,
+            "error": "translation.json faylı tapılmadı."
+        }
+
+    try:
+        with open(
+            input_path,
+            "r",
+            encoding="utf-8"
+        ) as file:
+            data = json.load(file)
+
+        translations = data.get("translations", [])
+
+        if not translations:
             return {
                 "success": False,
-                "total": total,
-                "completed": sum(
-                    1 for item in translations
-                    if item.get("translated", "").strip()
-                ),
-                "failed_batches": failed_batches,
-                "output": output_path,
-                "error": str(error)
+                "error": "Tərcümə ediləcək mətn tapılmadı."
             }
 
-        completed += len(batch)
+        total = len(translations)
+        completed = 0
 
-        # Hər qrupdan sonra yadda saxla.
-        save_json(data, output_path)
+        for start in range(0, total, BATCH_SIZE):
 
-    return {
-        "success": True,
-        "total": total,
-        "completed": completed,
-        "failed_batches": [],
-        "output": output_path,
-        "error": ""
-    }
+            batch = translations[
+                start:start + BATCH_SIZE
+            ]
+
+            result = translate_batch(
+                api_key,
+                batch
+            )
+
+            translated_items = result.get(
+                "translations", []
+            )
+
+            result_map = {
+                str(item.get("id")): item.get("translated", "")
+                for item in translated_items
+            }
+
+            for item in batch:
+
+                item_id = str(item.get("id"))
+
+                if item_id in result_map:
+                    item["translated"] = result_map[item_id]
+                    completed += 1
+
+            # Hər paketdən sonra nəticəni saxla
+            with open(
+                output_path,
+                "w",
+                encoding="utf-8"
+            ) as file:
+
+                json.dump(
+                    data,
+                    file,
+                    ensure_ascii=False,
+                    indent=2
+                )
+
+            print(
+                "Tərcümə: "
+                + str(completed)
+                + "/"
+                + str(total)
+            )
+
+            time.sleep(1)
+
+        return {
+            "success": True,
+            "total": total,
+            "completed": completed,
+            "output": output_path
+        }
+
+    except Exception as e:
+
+        traceback.print_exc()
+
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+
+def translate(api_key, cache_dir):
+
+    input_path = os.path.join(
+        cache_dir,
+        "translation.json"
+    )
+
+    output_path = os.path.join(
+        cache_dir,
+        "translation_translated.json"
+    )
+
+    return translate_file(
+        api_key,
+        input_path,
+        output_path
+    )
