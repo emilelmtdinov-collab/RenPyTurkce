@@ -1,4 +1,3 @@
-
 package com.renpy.turkce
 
 import android.util.Log
@@ -30,28 +29,79 @@ class OfflineRenPyTranslator {
     private val translator: Translator =
         Translation.getClient(options)
 
-    // Ren'Py dəyişənləri, format kodları və placeholder-lər.
+    // Ren'Py placeholder və format kodları qorunur.
     private val placeholderRegex = Regex(
         """(\[[^\]\r\n]*\]|\{[^{}\r\n]*\}|%\([^)]+\)[a-zA-Z]|%[sdif]|%%)"""
     )
 
-    // Tez-tez rast gəlinən ifadələr üçün kontekstli tərcümələr.
+    // Kontekstli və əl ilə yoxlanılmış tərcümələr.
     private val manualTranslations = mapOf(
-        "it was early fall." to "Sonbaharın başlarıydı.",
+
+        "it was early fall." to
+            "Sonbaharın başlarıydı.",
+
         "the leaves were still falling outside." to
             "Dışarıda yapraklar hâlâ dökülüyordu.",
-        "the first rays of sunlight were already entering the room." to
-            "Güneşin ilk ışıkları çoktan odaya süzülüyordu.",
-        "time to give another shot at networking." to
-            "İnsanlarla yeniden iletişim kurmayı denemenin zamanı geldi.",
-        "no running away from it now, i guess." to
-            "Sanırım artık bundan kaçış yok.",
-        "my tired expression looked back at me in the mirror." to
-            "Aynadaki yansımamda yorgun yüzümle karşılaştım.",
+
+        "the streets, covered in many hues of orange and yellow." to
+            "Sokaklar, turuncunun ve sarının türlü tonlarına bürünmüştü.",
+
+        "nature, even when shedding it's colors" to
+            "Doğa, renklerini dökerken bile",
+
+        "nature, even when shedding its colors" to
+            "Doğa, renklerini dökerken bile",
+
+        "stayed beautiful and vibrant" to
+            "Güzel ve canlı kalmaya devam ediyordu",
+
+        "but for you, and your boring life" to
+            "Ama senin ve sıkıcı hayatın için her şey farklıydı",
+
+        "it's another september." to
+            "Yine sıradan bir eylül.",
+
         "i turned onto my side and grabbed my phone." to
             "Yan dönüp telefonumu elime aldım.",
+
         "6 am. as per usual." to
-            "Sabah saat 6. Her zamanki gibi."
+            "Sabah saat 6. Her zamanki gibi.",
+
+        "the first rays of sunlight were already entering the room." to
+            "Güneşin ilk ışıkları çoktan odaya süzülüyordu.",
+
+        "oh, today is..." to
+            "Ah, bugün...",
+
+        "right, i almost forgot that there was a workshop today." to
+            "Doğru ya, bugün bir atölye olduğunu neredeyse unutuyordum.",
+
+        "time to give another shot at networking." to
+            "İnsanlarla yeniden iletişim kurmayı denemenin zamanı geldi.",
+
+        "it is a pretty important part of my field, after all." to
+            "Sonuçta bu, kendi alanımın oldukça önemli bir parçası.",
+
+        "it's one of those days where i have to force myself to talk to people i don't know..." to
+            "Tanımadığım insanlarla konuşmak için kendimi zorlamam gereken günlerden biri...",
+
+        "no running away from it now, i guess." to
+            "Sanırım artık bundan kaçış yok.",
+
+        "as i got up..." to
+            "Yataktan kalkarken...",
+
+        "... i looked at the mirror..." to
+            "... Aynaya baktım...",
+
+        "my tired expression looked back at me in the mirror." to
+            "Aynadaki yansımamda yorgun yüzümle karşılaştım.",
+
+        "it was going to be a long day. just like yesterday. and just like it would be tomorrow." to
+            "Uzun bir gün olacaktı. Tıpkı dün gibi. Yarın da öyle olacaktı.",
+
+        "the now familiar scenery accompanied my train rides." to
+            "Artık alışık olduğum manzara, tren yolculuklarım boyunca bana eşlik ediyordu."
     )
 
     suspend fun downloadModel() {
@@ -64,6 +114,7 @@ class OfflineRenPyTranslator {
     }
 
     suspend fun translateText(original: String): String {
+
         if (original.isBlank()) return original
 
         val matches = placeholderRegex.findAll(original).toList()
@@ -76,7 +127,9 @@ class OfflineRenPyTranslator {
         var lastIndex = 0
 
         for (match in matches) {
+
             if (match.range.first > lastIndex) {
+
                 val part = original.substring(
                     lastIndex,
                     match.range.first
@@ -88,13 +141,14 @@ class OfflineRenPyTranslator {
                 )
             }
 
-            // Placeholder olduğu kimi saxlanılır.
+            // Placeholder dəyişdirilmədən saxlanılır.
             result.append(match.value)
 
             lastIndex = match.range.last + 1
         }
 
         if (lastIndex < original.length) {
+
             val remaining = original.substring(lastIndex)
 
             result.append(
@@ -107,9 +161,9 @@ class OfflineRenPyTranslator {
     }
 
     private suspend fun translatePlainText(text: String): String {
+
         if (text.isBlank()) return text
 
-        // Başlanğıc və son boşluqları qoruyuruq.
         val leading = text.takeWhile { it.isWhitespace() }
         val trailing = text.takeLastWhile { it.isWhitespace() }
 
@@ -119,7 +173,6 @@ class OfflineRenPyTranslator {
 
         if (core.isBlank()) return text
 
-        // Əvvəlcə hazır kontekst tərcümələrini yoxla.
         val normalized = core
             .trim()
             .lowercase()
@@ -132,7 +185,6 @@ class OfflineRenPyTranslator {
             return leading + manual + trailing
         }
 
-        // Tapılmasa ML Kit ilə offline tərcümə et.
         return withContext(Dispatchers.IO) {
             leading + translator.translate(core).await() + trailing
         }
@@ -162,6 +214,7 @@ class OfflineRenPyTranslator {
                 )
 
             val total = translations.length()
+
             val previousTranslations =
                 loadPreviousTranslations(outputFile)
 
@@ -175,14 +228,16 @@ class OfflineRenPyTranslator {
                 val original = item.optString("original", "")
 
                 if (original.isBlank()) {
+
                     completed++
+
                     withContext(Dispatchers.Main) {
                         onProgress(completed, total)
                     }
+
                     continue
                 }
 
-                // Əvvəlki tərcüməni təkrar istifadə et.
                 val previousItem =
                     previousTranslations.optJSONObject(id)
 
@@ -192,14 +247,18 @@ class OfflineRenPyTranslator {
                     previousItem.optString("translated").isNotBlank() &&
                     !previousItem.has("error")
                 ) {
+
                     item.put(
                         "translated",
                         previousItem.optString("translated")
                     )
 
                     item.remove("error")
+
                 } else {
+
                     try {
+
                         val translated = translateText(original)
 
                         item.put("translated", translated)
@@ -209,6 +268,7 @@ class OfflineRenPyTranslator {
                         throw e
 
                     } catch (e: Exception) {
+
                         Log.e(
                             "RenPyTranslator",
                             "Tərcümə xətası: $original",
@@ -216,6 +276,7 @@ class OfflineRenPyTranslator {
                         )
 
                         item.put("translated", original)
+
                         item.put(
                             "error",
                             e.message ?: "Tərcümə xətası"
@@ -225,7 +286,7 @@ class OfflineRenPyTranslator {
 
                 completed++
 
-                // Hər mətnin nəticəsini yadda saxla.
+                // Hər mətn tərcümə olunduqca yadda saxlanılır.
                 saveJson(root, outputFile)
 
                 withContext(Dispatchers.Main) {
@@ -247,9 +308,12 @@ class OfflineRenPyTranslator {
         outputFile: File
     ): JSONObject {
 
-        if (!outputFile.exists()) return JSONObject()
+        if (!outputFile.exists()) {
+            return JSONObject()
+        }
 
         return try {
+
             val root = JSONObject(
                 outputFile.readText(Charsets.UTF_8)
             )
@@ -260,7 +324,9 @@ class OfflineRenPyTranslator {
             val result = JSONObject()
 
             for (i in 0 until array.length()) {
+
                 val item = array.getJSONObject(i)
+
                 val id = item.optString("id", "")
 
                 if (id.isNotBlank()) {
@@ -271,11 +337,13 @@ class OfflineRenPyTranslator {
             result
 
         } catch (e: Exception) {
+
             Log.e(
                 "RenPyTranslator",
                 "Əvvəlki JSON oxunmadı",
                 e
             )
+
             JSONObject()
         }
     }
@@ -284,6 +352,7 @@ class OfflineRenPyTranslator {
         root: JSONObject,
         outputFile: File
     ) {
+
         outputFile.parentFile?.mkdirs()
 
         val tempFile = File(
