@@ -48,7 +48,7 @@ You are a professional Ren'Py visual novel translator.
 Translate all provided texts into natural Turkish.
 
 Rules:
-1. Preserve the original meaning.
+1. Preserve original meaning.
 2. Preserve character names.
 3. Preserve placeholders such as [player_name], {i}, {b}, %(name)s.
 4. Preserve Ren'Py formatting tags.
@@ -56,8 +56,10 @@ Rules:
 6. Return every supplied ID exactly once.
 7. Do not omit any text.
 8. Return valid JSON only.
+9. The translated field must never be empty.
+10. If the original text is short, translate it appropriately.
 
-Required format:
+Required JSON format:
 {
   "translations": [
     {
@@ -101,6 +103,7 @@ Texts:
         )
 
         try:
+
             with urllib.request.urlopen(
                 request,
                 timeout=TIMEOUT
@@ -117,7 +120,10 @@ Texts:
             if not candidates:
                 raise Exception(
                     "Gemini cavab qaytarmadı: "
-                    + json.dumps(result, ensure_ascii=False)[:1500]
+                    + json.dumps(
+                        result,
+                        ensure_ascii=False
+                    )[:1500]
                 )
 
             candidate = candidates[0]
@@ -127,31 +133,29 @@ Texts:
             ).get("parts", [])
 
             response_text = "".join(
-    part.get("text", "")
-    for part in parts
-)
+                part.get("text", "")
+                for part in parts
+            )
 
-print("GEMINI XAM CAVABI:")
-print(response_text)
+            print("GEMINI XAM CAVABI:")
+            print(response_text)
 
-if not response_text.strip():
-    raise Exception("Gemini boş cavab qaytardı.")
-
-parsed = extract_json(response_text)
-
-print("GEMINI JSON CAVABI:")
-print(json.dumps(parsed, ensure_ascii=False))
-
-return parsed
-
-            if not response_text:
+            if not response_text.strip():
                 raise Exception(
-                    "Gemini cavabında mətn yoxdur. "
-                    "Finish reason: "
-                    + str(candidate.get("finishReason"))
+                    "Gemini boş cavab qaytardı."
                 )
 
-            return extract_json(response_text)
+            parsed = extract_json(response_text)
+
+            print("GEMINI JSON CAVABI:")
+            print(
+                json.dumps(
+                    parsed,
+                    ensure_ascii=False
+                )
+            )
+
+            return parsed
 
         except urllib.error.HTTPError as e:
 
@@ -160,20 +164,25 @@ return parsed
                 errors="replace"
             )
 
-            if e.code in (408, 429) or e.code >= 500:
+            if (
+                e.code in (408, 429)
+                or e.code >= 500
+            ) and attempt < MAX_RETRIES - 1:
 
-                if attempt < MAX_RETRIES - 1:
-                    wait_time = min(5 * (2 ** attempt), 60)
+                wait_time = min(
+                    5 * (2 ** attempt),
+                    60
+                )
 
-                    print(
-                        "HTTP xətası:",
-                        e.code,
-                        "- Yenidən cəhd:",
-                        attempt + 1
-                    )
+                print(
+                    "HTTP xətası:",
+                    e.code,
+                    "Yenidən cəhd:",
+                    attempt + 1
+                )
 
-                    time.sleep(wait_time)
-                    continue
+                time.sleep(wait_time)
+                continue
 
             raise Exception(
                 "HTTP xətası "
@@ -190,25 +199,44 @@ return parsed
 
             if attempt < MAX_RETRIES - 1:
 
-                wait_time = min(5 * (2 ** attempt), 60)
+                wait_time = min(
+                    5 * (2 ** attempt),
+                    60
+                )
 
                 print(
                     "Bağlantı problemi. Yenidən cəhd:",
-                    attempt + 1,
-                    "- Gözləmə:",
-                    wait_time,
-                    "saniyə"
+                    attempt + 1
                 )
 
                 time.sleep(wait_time)
                 continue
 
             raise Exception(
-                "Bağlantı vaxtı bitdi. "
-                "Son xəta: " + str(e)
+                "Bağlantı vaxtı bitdi: " + str(e)
             )
 
     raise Exception("Tərcümə uğursuz oldu.")
+
+
+def save_translation(data, output_path):
+
+    temp_path = output_path + ".tmp"
+
+    with open(
+        temp_path,
+        "w",
+        encoding="utf-8"
+    ) as file:
+
+        json.dump(
+            data,
+            file,
+            ensure_ascii=False,
+            indent=2
+        )
+
+    os.replace(temp_path, output_path)
 
 
 def translate_file(api_key, input_path, output_path):
@@ -232,6 +260,7 @@ def translate_file(api_key, input_path, output_path):
             "r",
             encoding="utf-8"
         ) as file:
+
             data = json.load(file)
 
         translations = data.get("translations", [])
@@ -242,43 +271,50 @@ def translate_file(api_key, input_path, output_path):
                 "error": "Tərcümə ediləcək mətn tapılmadı."
             }
 
-        # ID-lərin təkrarlanmasını yoxla
-        ids = [str(item.get("id")) for item in translations]
+        ids = [
+            str(item.get("id"))
+            for item in translations
+        ]
 
         if len(ids) != len(set(ids)):
             return {
                 "success": False,
-                "error": "translation.json daxilində təkrarlanan ID var."
+                "error": "Təkrarlanan mətn ID-si aşkarlandı."
             }
 
-        # Əvvəlki tərcümələri yüklə
+        # Əvvəlki tərcümələri oxu
         previous_map = {}
 
         if os.path.exists(output_path):
 
             try:
+
                 with open(
                     output_path,
                     "r",
                     encoding="utf-8"
                 ) as file:
+
                     previous = json.load(file)
 
                 previous_items = previous.get(
-                    "translations", []
+                    "translations",
+                    []
                 )
 
                 previous_map = {
                     str(item.get("id")): item.get("translated", "")
                     for item in previous_items
-                    if isinstance(item.get("translated"), str)
-                    and item.get("translated").strip()
+                    if isinstance(
+                        item.get("translated"),
+                        str
+                    ) and item.get("translated").strip()
                 }
 
             except Exception:
-                print("Əvvəlki nəticə oxunmadı. Yeni tərcümə başlanır.")
+                print("Əvvəlki nəticə oxunmadı.")
 
-        # Əvvəlki nəticələri bərpa et
+        # Əvvəlki tərcümələri bərpa et
         for item in translations:
 
             item_id = str(item.get("id"))
@@ -299,7 +335,7 @@ def translate_file(api_key, input_path, output_path):
         print("Hazır tərcümə:", completed)
         print("Qalan mətn:", len(pending))
 
-        # Tərcüməyə başla
+        # Tərcümə prosesi
         for item in pending:
 
             result = translate_batch(
@@ -308,27 +344,36 @@ def translate_file(api_key, input_path, output_path):
             )
 
             translated_items = result.get(
-                "translations", []
+                "translations",
+                []
             )
 
             if len(translated_items) != 1:
                 raise Exception(
-                    "Gemini bir mətn üçün düzgün cavab qaytarmadı."
+                    "Gemini düzgün sayda tərcümə qaytarmadı."
                 )
 
             translated_item = translated_items[0]
 
-            if str(translated_item.get("id")) != str(item.get("id")):
+            if str(
+                translated_item.get("id")
+            ) != str(item.get("id")):
+
                 raise Exception(
                     "Gemini ID-ni dəyişdi: "
                     + str(item.get("id"))
                 )
 
             translated = translated_item.get(
-                "translated", ""
+                "translated",
+                ""
             )
 
-            if not isinstance(translated, str) or not translated.strip():
+            if (
+                not isinstance(translated, str)
+                or not translated.strip()
+            ):
+
                 raise Exception(
                     "Boş tərcümə alındı. ID: "
                     + str(item.get("id"))
@@ -338,19 +383,11 @@ def translate_file(api_key, input_path, output_path):
 
             completed += 1
 
-            # Hər mətnin ardınca yadda saxla
-            with open(
-                output_path,
-                "w",
-                encoding="utf-8"
-            ) as file:
-
-                json.dump(
-                    data,
-                    file,
-                    ensure_ascii=False,
-                    indent=2
-                )
+            # Hər mətndən sonra yadda saxla
+            save_translation(
+                data,
+                output_path
+            )
 
             print(
                 "Tərcümə:",
@@ -362,7 +399,7 @@ def translate_file(api_key, input_path, output_path):
             time.sleep(1)
 
         return {
-            "success": True,
+            "success": completed == total,
             "total": total,
             "completed": completed,
             "output": output_path
